@@ -180,11 +180,17 @@ export async function reduceCapabilityResults(options: ReduceCapabilityResultsOp
   const agenda = ignoredOptionalAgendaIds.size === 0
     ? provisionalAgenda
     : provisionalAgenda.filter((item) => !ignoredOptionalAgendaIds.has(item.id));
+  const liveAgendaIds = new Set(agenda.map(item => item.id));
+  const retiredAgendaItemIds = new Set(options.checkpoint.retiredAgendaItemIds);
+  for (const item of options.checkpoint.agenda) {
+    if (!liveAgendaIds.has(item.id)) retiredAgendaItemIds.add(item.id);
+  }
   const checkpointBase: Omit<KernelCheckpoint, "interaction"> = {
     schemaVersion: options.checkpoint.schemaVersion,
     revision: options.checkpoint.revision + 1,
     agentFingerprint: options.checkpoint.agentFingerprint,
     messages: options.checkpoint.messages,
+    ...(retiredAgendaItemIds.size === 0 ? {} : { retiredAgendaItemIds: [...retiredAgendaItemIds] }),
     facts,
     agenda,
     effects: options.effects ?? options.checkpoint.effects,

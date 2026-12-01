@@ -239,6 +239,7 @@ export function requiresChoiceSelectionReview(
 ): boolean {
   if (
     snapshot.interaction?.kind !== "choice" ||
+    snapshot.interactionSelection !== undefined ||
     (snapshot.interaction.options?.length ?? 0) < 2 ||
     (selection.mode !== "selected" && selection.mode !== "selected_with_control")
   ) return false;

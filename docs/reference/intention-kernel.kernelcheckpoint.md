@@ -184,6 +184,27 @@ _(Optional)_ Durable objective and fact-triggered progression occurrences, when 
 </td></tr>
 <tr><td>
 
+[retiredAgendaItemIds?](./intention-kernel.kernelcheckpoint.retiredagendaitemids.md)
+
+
+</td><td>
+
+`readonly`
+
+
+</td><td>
+
+readonly [AgendaItem](./intention-kernel.agendaitem.md)<!-- -->\["id"\]\[\]
+
+
+</td><td>
+
+_(Optional)_ IDs of former agenda entries retained to recognize idempotent cancellation requests.
+
+
+</td></tr>
+<tr><td>
+
 [revision](./intention-kernel.kernelcheckpoint.revision.md)
 
 

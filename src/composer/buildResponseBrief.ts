@@ -12,6 +12,7 @@ import type { CapabilitySelection } from "../interpreter/schemas.js";
 import type { IntentionBatch } from "../contracts/intention.js";
 import { joinCanonicalMessages } from "./joinCanonicalMessages.js";
 import { projectProgression } from "../progression/completionLineage.js";
+import type { PendingDelivery } from "../contracts/durability.js";
 
 type ResponseInput = {
   readonly plan: TurnPlan;
@@ -20,6 +21,7 @@ type ResponseInput = {
   readonly decision?: CapabilitySelection;
   readonly batch?: IntentionBatch;
   readonly responseFallbacks?: AgentResponseFallbacks;
+  readonly pendingDeliveries?: readonly PendingDelivery[];
 };
 
 /** Trusted server delivery; never include this object in a model request. */
@@ -28,6 +30,8 @@ export type ResponseDelivery = Pick<ResponseBrief,
 > & {
   /** Internal coverage of completed work by server-authored copy; never projected to a model or public brief. */
   readonly completedResponses?: readonly CanonicalResponse[];
+  /** Historical responses are not newly completed plan steps. */
+  readonly pendingResponseCount?: number;
 };
 
 /** Build the only data projection available to the response model. */
@@ -94,6 +98,7 @@ export function buildResponseBrief(options: ResponseInput): ResponseBrief {
         },
       }];
   const evidence = uniqueEvidence([
+    ...(options.pendingDeliveries ?? []).flatMap(item => item.evidence),
     ...configuredAgentEvidence,
     ...issueEvidence,
     ...decisionEvidence,
@@ -204,21 +209,30 @@ export function buildResponseDelivery(options: ResponseInput): ResponseDelivery 
       ? [execution.result.canonicalResponse]
       : [],
   );
+  const pending = (options.pendingDeliveries ?? []).filter(item =>
+    !canonicalFallbacks.some(response => response.message.includes(item.response.message)));
+  const responses = [...pending.map(item => ({ ...item.response, required: true })), ...canonicalFallbacks];
+  // Capability issues are authored public explanations, not model-inferred next
+  // steps. Keep them mandatory even when the model proposes a plausible question.
+  const failures: CanonicalResponse[] = [...new Set(options.reduction.results.flatMap(execution =>
+    execution.status === "invoked" && execution.result.status === "failed"
+      ? [execution.result.issue.message] : []))].map(message => ({ message, claims: [], required: true }));
   const interactionFallback = options.reduction.checkpoint.interaction === undefined
     ? undefined
     : {
         message: options.reduction.checkpoint.interaction.goal,
         claims: [],
       };
-  const requiredResponses = canonicalFallbacks.filter((response) => response.required === true);
+  const requiredResponses = [...responses.filter((response) => response.required === true), ...failures];
   const requiredFallback = requiredResponses.length === 0 ? undefined : {
     message: joinCanonicalMessages([
       // A required result must not hide other completed capability-authored answers.
-      ...canonicalFallbacks.map((response) => response.message),
+      ...responses.map((response) => response.message),
+      ...failures.map((response) => response.message),
       ...(interactionFallback === undefined || options.reduction.checkpoint.interaction?.mode === "optional"
         ? [] : [interactionFallback.message]),
     ]),
-    claims: canonicalFallbacks.flatMap((response) => response.claims),
+    claims: responses.flatMap((response) => response.claims),
   };
   const unsupportedFallback = options.plan.steps.some((step) => step.disposition === "reject" && step.reason.code === "UNSUPPORTED_INTENTION") &&
     options.responseFallbacks?.unsupportedIntention !== undefined
@@ -234,10 +248,11 @@ export function buildResponseDelivery(options: ResponseInput): ResponseDelivery 
     options.plan.steps.some((step) => step.id === execution.stepId),
   ).length;
   return deepFreeze(structuredClone({
-    completedResponses: canonicalFallbacks,
+    completedResponses: responses,
+    pendingResponseCount: pending.length,
     ...(interaction === undefined ? {} : { interaction }),
-    evidence: options.reduction.evidence,
-    artifacts: options.reduction.artifacts,
+    evidence: uniqueEvidence([...(options.pendingDeliveries ?? []).flatMap(item => item.evidence), ...options.reduction.evidence]),
+    artifacts: [...new Map([...(options.pendingDeliveries ?? []).flatMap(item => item.artifacts), ...options.reduction.artifacts].map(item => [item.id, item])).values()],
     ...(requiredResponses.length === 0 ? {} : { requiredResponses }),
     ...(requiredFallback !== undefined
       ? { canonicalFallback: requiredFallback }

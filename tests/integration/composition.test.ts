@@ -126,6 +126,24 @@ const draft = (...parts: readonly (readonly [text: string, evidenceIds: readonly
 });
 
 describe("grounded response composition", () => {
+  it("cannot hide a failed operation behind an invented next question", async () => {
+    const source = reduction();
+    const issue = { code: "PAYMENT_UNAVAILABLE", message: "No pude consultar las opciones de financiación.", retryable: true };
+    const input = { plan: plan(), reduction: { ...source, artifacts: [], issues: [issue], results: [{
+      status: "invoked" as const, stepId: "step-1" as never, capabilityId: capabilityId("product.search"),
+      result: { status: "failed" as const, issue },
+    }] } };
+    const brief = buildResponseBrief(input);
+    const delivery = buildResponseDelivery(input);
+    expect(delivery.requiredResponses?.map(response => response.message)).toContain(issue.message);
+    const gateway = new ScriptedGateway(draft(["¿Cómo querés pagar?", []]), supportedReview(),
+      draft(["¿Cómo querés pagar?", []]), supportedReview());
+    const response = await composeResponse({ brief, delivery, gateway, signal: AbortSignal.timeout(1_000) });
+    expect(response.message).toBe(issue.message);
+    expect(response.interaction).toBeUndefined();
+    expect(response.source).toBe("canonical");
+  });
+
   it.each(["model", "repair", "structural-fallback", "rejected-fallback", "protected"])(
     "preserves public branch choices and artifacts when a private surname overlaps (%s)", async (mode) => {
       const source = reduction();
@@ -1048,7 +1066,7 @@ describe("grounded response composition", () => {
     ]);
   });
 
-  it("uses a verified interaction fallback when structured model review is unavailable", async () => {
+  it.each(["MODEL_JSON_INVALID", "MODEL_OUTPUT_TRUNCATED", "MODEL_PROVIDER_FAILURE"])("uses a verified interaction fallback when model review fails with %s", async code => {
     const source = reduction();
     const interaction = {
       id: "interaction:next-term" as never,
@@ -1064,7 +1082,7 @@ describe("grounded response composition", () => {
     };
     const responseDraft = draft(["Which option do you want to explore next?", []]);
     const malformedReview = new ModelGatewayError({
-      code: "MODEL_JSON_INVALID",
+      code,
       message: "The provider returned malformed JSON.",
       retryable: false,
     });
@@ -1086,7 +1104,7 @@ describe("grounded response composition", () => {
     expect(gateway.requests.map((request) => request.task)).toEqual([
       "response.compose",
       "response.grounding-review",
-      "response.grounding-review.repair",
+      ...(code === "MODEL_JSON_INVALID" ? ["response.grounding-review.repair"] : []),
     ]);
   });
 

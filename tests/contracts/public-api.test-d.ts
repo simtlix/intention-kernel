@@ -12,7 +12,15 @@ import {
   type Interaction,
   type InteractionOption,
   type ProgressionRuleDefinition,
+  type PendingDelivery,
+  type DurableTurnScope,
 } from "../../src/index.js";
+
+test("keeps pending receipt delivery optional and separate from working facts", () => {
+  expectTypeOf<DurableTurnScope["pendingDeliveries"]>().toEqualTypeOf<readonly PendingDelivery[] | undefined>();
+  expectTypeOf({ response: { message: "Original operation completed", claims: [] }, evidence: [], artifacts: [] }).toExtend<PendingDelivery>();
+  expectTypeOf({ response: "unvalidated text", evidence: [], artifacts: [] }).not.toExtend<PendingDelivery>();
+});
 
 test("keeps contextual wording opt-in without changing the input contract", () => {
   const input = { id: interactionId("collect-type"), kind: "input" as const, goal: "Which type?", requestedFacts: [] };

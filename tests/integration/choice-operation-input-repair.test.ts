@@ -20,13 +20,13 @@ const resultSchema = defineSchema<Record<string, unknown>>({
   vendor: "test", validate: (value) => ({ value: value as Record<string, unknown> }), jsonSchema: () => ({ type: "object" }),
 });
 
-async function fixture({ missingAmount = false, compound = false, invalidRepair = false, emptyValidationIssues = false } = {}) {
+async function fixture({ missingAmount = false, compound = false, invalidRepair = false, emptyValidationIssues = false, clicked = false, omitInput = false } = {}) {
   const message = compound ? "La de 24 cuotas y decime el horario" : "La de 24 cuotas";
   const quoteId = capabilityId("credit.quote");
   const hoursId = capabilityId("office.hours");
   const choice = { id: interactionId("current-term"), kind: "choice" as const, capabilityId: quoteId,
     goal: "¿En cuántas cuotas querés financiar?", requestedFacts: [],
-    options: [{ id: "term-12", label: "12 cuotas", value: { term: 12 } }, { id: "term-24", label: "24 cuotas", value: { term: 24 } }],
+    options: [{ id: "term-12", label: "12 cuotas", ...(clicked ? { targetCapabilityId: quoteId } : {}), value: { term: 12 } }, { id: "term-24", label: "24 cuotas", ...(clicked ? { targetCapabilityId: quoteId } : {}), value: { term: 24 } }],
   };
   const answerToInteraction = { interactionId: choice.id, value: "term-24", evidence: "La de 24 cuotas" };
   const intention = { objective: "Calcular la cotización", proposedCapability: quoteId, input: null, references: [], resolution: "resolved",
@@ -42,7 +42,7 @@ async function fixture({ missingAmount = false, compound = false, invalidRepair 
     let value: unknown;
     if (request.task === "capability.select") value = { mode: "selected", capabilityIds: compound ? [quoteId, hoursId] : [quoteId], rationale: "Current exact choice and independently requested operations", evidence: intention.evidence };
     else if (request.task === "turn.interpret" || request.task === "turn.interpret.repair") value = {
-      intentions: [{ ...intention, input: request.task === "turn.interpret.repair" && !invalidRepair ? { request: message } : null }, ...(compound ? [independent] : [])],
+      intentions: [{ ...intention, ...(omitInput ? {} : { input: request.task === "turn.interpret.repair" && !invalidRepair ? { request: message } : null }) }, ...(compound ? [independent] : [])],
       contradictions: [], answerToInteraction,
     };
     else if ((request.input as { proposedOption?: { id: string } }).proposedOption !== undefined) value = { decision: "selected", optionId: (request.input as { proposedOption: { id: string } }).proposedOption.id, rationale: "The current message explicitly selects the offered term." };
@@ -66,7 +66,7 @@ async function fixture({ missingAmount = false, compound = false, invalidRepair 
     return !result.ok && emptyValidationIssues ? { ok: false as const, issues: [] } : result;
   } };
   const quote = defineCapability({ id: quoteId, version: 1, description: "Calculate the quote using a term selected from the active choice", input: inputSchema, output: resultSchema,
-    requires: [], provides: [], effect: "read", execute: (context, input): Promise<CapabilityResult<Record<string, unknown>>> => {
+    requires: [], provides: [], effect: "read", automation: { version: 1, createInput: ({ currentMessage }) => ({ request: currentMessage.content }) }, execute: (context, input): Promise<CapabilityResult<Record<string, unknown>>> => {
       calls.push({ capability: quoteId, input, answer: context.turn.interactionAnswer?.value });
       if (missingAmount) return Promise.resolve({ status: "needs_input", interaction: {
         id: interactionId("missing-amount"), kind: "input", capabilityId: quoteId, requestedFacts: [], goal: "¿Qué importe querés financiar?",
@@ -98,11 +98,20 @@ async function fixture({ missingAmount = false, compound = false, invalidRepair 
       messages: [{ role: "assistant", content: choice.goal, at: "2026-09-06T09:00:00Z" }],
     } });
   });
-  const run = () => agent.run({ threadId: threadId("choice-input"), turnId: turnId("answer"), input: { text: message } });
+  const run = () => agent.run({ threadId: threadId("choice-input"), turnId: turnId("answer"), input: { text: message }, ...(clicked ? { selection: { interactionId: choice.id, optionId: "term-24" } } : {}) });
   return { run, calls, requests, message };
 }
 
 describe("active choice operation input repair", () => {
+  it("uses the exact clicked option without an ambiguity review and restores its omitted request wrapper", async () => {
+    const setup = await fixture({ clicked: true, omitInput: true });
+    const result = await setup.run();
+    expect(result.response.grounded).toBe(true);
+    expect(setup.calls).toEqual([{ capability: "credit.quote", input: { request: setup.message }, answer: { term: 24 } }]);
+    expect(setup.requests.map(request => request.task)).not.toContain("capability-selection.choice-review");
+    expect(setup.requests.map(request => request.task)).not.toContain("turn.interpret.repair");
+  });
+
   it("delivers the selected quote instead of asking a redundant clarification for a null request wrapper", async () => {
     const setup = await fixture();
     const result = await setup.run();

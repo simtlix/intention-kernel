@@ -12,6 +12,7 @@ import { capabilityId } from "../contracts/ids.js";
 import type { AgendaItemId, CapabilityId, IntentionId } from "../contracts/ids.js";
 import type { Interaction, InteractionAnswer } from "../contracts/interaction.js";
 import type { KernelIdGenerator } from "../contracts/runtime.js";
+import type { JsonSchema } from "../schema/runtimeSchema.js";
 import { defineSchema } from "../schema/runtimeSchema.js";
 import { deepFreeze } from "../context/deepFreeze.js";
 
@@ -176,6 +177,7 @@ export function createIntentionBatchSchema(
   selectedCapabilityIds: readonly CapabilityId[],
   interaction?: Interaction,
   mode?: CapabilitySelection["mode"],
+  inputContracts: readonly { id: CapabilityId; schema: JsonSchema; required: boolean }[] = [],
 ) {
   const allowed = [...new Set(selectedCapabilityIds)];
   const resolvedSchema = allowed.length > 0 ? intentionSchema.options[0].extend({
@@ -197,12 +199,15 @@ export function createIntentionBatchSchema(
   // recovered and semantically reviewed by interpretTurn, never reconstructed.
   // Retain validation compatibility for gateways returning exact legacy values;
   // the same active-option and consent boundaries still apply after parsing.
-  const generationSchema = interaction !== undefined && optionIds.length > 0
-    ? boundedBatchSchema.extend({ answerToInteraction: answerSchema.extend({
+  const generationSchema = boundedBatchSchema.extend({ answerToInteraction: interaction === undefined
+    ? z.null().optional().describe("No active interaction exists. Interpret the current message as intentions; do not answer agenda or progression identifiers.")
+    : answerSchema.extend({
         interactionId: z.literal(interaction.id),
-        value: z.enum(optionIds).describe("Exactly one current option ID. Omit the answer when the message does not unambiguously select an option."),
-      }).nullish() })
-    : boundedBatchSchema;
+        ...(optionIds.length === 0 ? {} : {
+          value: z.enum(optionIds).describe("Exactly one current option ID. Omit the answer when the message does not unambiguously select an option."),
+        }),
+      }).nullish(),
+  });
   return defineSchema<IntentionBatch>({
     vendor: "zod",
     validate: (value) => {
@@ -228,8 +233,50 @@ export function createIntentionBatchSchema(
       };
       return { value: deepFreeze(batch) };
     },
-    jsonSchema: () => z.toJSONSchema(generationSchema),
+    jsonSchema: () => bindOperationInputSchemas(z.toJSONSchema(generationSchema), inputContracts),
   });
+}
+
+/** Bind generation to the same per-capability contracts checked before execution. */
+function bindOperationInputSchemas(
+  schema: JsonSchema,
+  contracts: readonly { id: CapabilityId; schema: JsonSchema; required: boolean }[],
+): JsonSchema {
+  if (contracts.length === 0) return schema;
+  const properties = schema["properties"] as Record<string, JsonSchema>;
+  const intentions = properties["intentions"] as JsonSchema;
+  const items = intentions["items"] as JsonSchema;
+  const branches = (items["oneOf"] as readonly JsonSchema[] | undefined) ?? [items];
+  const bounded = branches.flatMap(branch => {
+    const fields = branch["properties"] as Record<string, JsonSchema>;
+    if (fields["resolution"]?.["const"] !== "resolved") return [branch];
+    const allowed = fields["proposedCapability"]?.["enum"] as readonly string[];
+    return contracts.filter(contract => allowed.includes(contract.id)).map(contract => ({
+      ...branch,
+      required: [...(branch["required"] as readonly string[]), ...(contract.required ? ["input"] : [])],
+      properties: { ...fields, proposedCapability: { ...fields["proposedCapability"], enum: [contract.id] },
+        input: structuredClone(contract.schema) },
+    }));
+  });
+  // Local references belong to the capability schema, not to the surrounding batch.
+  const result = bounded.map((branch, index) => {
+    const fields = branch["properties"] as Record<string, JsonSchema>;
+    if (fields["resolution"]?.["const"] !== "resolved") return branch;
+    const prefix = `#/properties/intentions/items/oneOf/${String(index)}/properties/input`;
+    return { ...branch, properties: { ...fields, input: rebaseInputReferences(fields["input"], prefix) } };
+  });
+  return { ...schema, properties: { ...properties, intentions: { ...intentions, items: { oneOf: result } } } };
+}
+
+function rebaseInputReferences(value: unknown, prefix: string): unknown {
+  if (Array.isArray(value)) return value.map(child => rebaseInputReferences(child, prefix));
+  if (value === null || typeof value !== "object") return value;
+  const object = value as Record<string, unknown>;
+  if (typeof object["$id"] === "string") return value;
+  return Object.fromEntries(Object.entries(object).map(([key, child]) => [key,
+    key === "$ref" && typeof child === "string" && (child === "#" || child.startsWith("#/"))
+      ? `${prefix}${child.slice(1)}` : rebaseInputReferences(child, prefix),
+  ]));
 }
 
 function withSoleSelectedCapability(value: unknown, capability: CapabilityId | undefined): unknown {

@@ -8,6 +8,7 @@ import type { KernelCheckpoint } from "../../src/contracts/checkpoint.js";
 import type { ModelGateway, ModelRequest, ModelResult } from "../../src/contracts/model.js";
 import type { ResponseBrief } from "../../src/contracts/response.js";
 import { createMemoryDurability } from "../../src/testing/createMemoryDurability.js";
+import { createIntentionBatchSchema } from "../../src/interpreter/schemas.js";
 
 const requestObject = z.strictObject({ request: z.string().min(1) });
 const requestSchema = defineSchema<{ request: string }>({
@@ -145,6 +146,97 @@ async function fixture(options: FixtureOptions = {}) {
 }
 
 describe("resolved operation input repair", () => {
+  it("does not offer an interaction answer when there is no active interaction", async () => {
+    const schema = createIntentionBatchSchema({ next: () => "generated" }, [], undefined, "conversational");
+    const json = await schema.jsonSchema?.();
+    if (json === undefined) throw new Error("Missing generation schema");
+    const projected = z.fromJSONSchema(json);
+    expect(projected.safeParse({ intentions: [], contradictions: [], answerToInteraction: null }).success).toBe(true);
+    expect(projected.safeParse({ intentions: [], contradictions: [], answerToInteraction: {
+      interactionId: "progression-occurrence", value: "cash", evidence: "En efectivo",
+    } }).success).toBe(false);
+  });
+
+  it.each(["input", "confirmation"] as const)("binds %s answers to the exact active interaction in generation", async kind => {
+    const schema = createIntentionBatchSchema({ next: () => "generated" }, [], {
+      id: interactionId("active"), kind, goal: "Answer", requestedFacts: [],
+    });
+    const json = await schema.jsonSchema?.();
+    if (json === undefined) throw new Error("Missing generation schema");
+    const projected = z.fromJSONSchema(json);
+    const answer = { interactionId: "active", value: "cash", evidence: "En efectivo" };
+    expect(projected.safeParse({ intentions: [], contradictions: [], answerToInteraction: answer }).success).toBe(true);
+    expect(projected.safeParse({ intentions: [], contradictions: [], answerToInteraction: {
+      ...answer, interactionId: "automatic-intention",
+    } }).success).toBe(false);
+  });
+
+  it("keeps different selected contracts and their local references isolated", async () => {
+    const ids = [capabilityId("record.collect"), capabilityId("amount.calculate")] as const;
+    const projected = createIntentionBatchSchema({ next: () => "generated" }, ids, undefined, "selected", [
+      { id: ids[0], required: true, schema: { type: "object", required: ["request"], additionalProperties: false,
+        properties: { request: { $ref: "#/$defs/value" } }, $defs: { value: { type: "string" } } } },
+      { id: ids[1], required: true, schema: { type: "object", required: ["amount"], additionalProperties: false,
+        properties: { amount: { $ref: "#/$defs/value" } }, $defs: { value: { type: "number" } } } },
+    ]);
+    const json = await projected.jsonSchema?.();
+    if (json === undefined) throw new Error("Missing generation schema");
+    // Zod's inverse converter supports only root $defs references. Resolve the
+    // standard JSON pointers here to exercise the contracts independently of that limitation.
+    const decoded = JSON.parse(JSON.stringify(json), (_key, value: unknown) => {
+      if (value && typeof value === "object" && "$ref" in value && typeof value.$ref === "string") {
+        return value.$ref.slice(2).split("/").reduce<unknown>((node, key) => (node as Record<string, unknown>)[key], json);
+      }
+      return value;
+    }) as Record<string, unknown>;
+    const generated = z.fromJSONSchema(decoded);
+    const base = { objective: "Consultar", evidence: [{ text: "Consultar", meaning: "Pedido", messageIndex: 1 }], references: [], resolution: "resolved" };
+    for (const [proposedCapability, input] of [[ids[0], { request: "Consultar" }], [ids[1], { amount: 12 }]] as const) {
+      expect(generated.safeParse({ intentions: [{ ...base, proposedCapability, input }], contradictions: [] }).success).toBe(true);
+    }
+    for (const [proposedCapability, input] of [[ids[0], { request: 12 }], [ids[1], { amount: "Consultar" }], [ids[1], { request: "Consultar" }]] as const) {
+      expect(generated.safeParse({ intentions: [{ ...base, proposedCapability, input }], contradictions: [] }).success).toBe(false);
+    }
+  });
+
+  it("requires each operation's input contract in both generation and repair while preserving interaction answers", async () => {
+    const setup = await fixture({ pending: true, compound: true });
+    await setup.run();
+    const requests = setup.requests.filter(request => request.task.startsWith("turn.interpret"));
+    expect(requests.map(request => request.task)).toEqual(["turn.interpret", "turn.interpret.repair"]);
+    for (const request of requests) {
+      const json = await request.outputSchema.jsonSchema?.();
+      if (json === undefined) throw new Error("Missing generation schema");
+      const generated = z.fromJSONSchema(json);
+      const base = { objective: "Consultar", evidence: [{ text: "Consultar", meaning: "Pedido explícito", messageIndex: 1 }],
+        references: [], resolution: "resolved", proposedCapability: "record.collect" };
+      for (const proposedCapability of ["record.collect", "office.hours"]) {
+        for (const fields of [{}, { input: null }, { input: {} }, { input: { request: 12 } }]) {
+          expect(generated.safeParse({ intentions: [{ ...base, proposedCapability, ...fields }], contradictions: [] }).success).toBe(false);
+        }
+        expect(generated.safeParse({ intentions: [{ ...base, proposedCapability, input: { request: "Consultar" } }], contradictions: [] }).success).toBe(true);
+      }
+      expect(generated.safeParse({ intentions: [], contradictions: [], answerToInteraction: {
+        interactionId: "pending-input", value: "dato-sintetico", evidence: "dato-sintetico",
+      } }).success).toBe(true);
+      expect(generated.safeParse({ intentions: [{ ...base, resolution: "unsupported", proposedCapability: null }], contradictions: [] }).success).toBe(true);
+    }
+  });
+
+  it.each([
+    { settings: { acceptNull: true }, fields: { input: null } },
+    { settings: { acceptMissing: true, omitInput: true }, fields: {} },
+  ])("keeps explicitly supported null or absent input generatable: $settings", async ({ settings, fields }) => {
+    const setup = await fixture(settings);
+    await setup.run();
+    const request = setup.requests.find(request => request.task === "turn.interpret");
+    const json = await request?.outputSchema.jsonSchema?.();
+    if (json === undefined) throw new Error("Missing generation schema");
+    const generated = z.fromJSONSchema(json);
+    expect(generated.safeParse({ intentions: [{ objective: "Consultar", evidence: [{ text: "Consultar", meaning: "Pedido", messageIndex: 1 }],
+      references: [], resolution: "resolved", proposedCapability: "record.collect", ...fields }], contradictions: [] }).success).toBe(true);
+  });
+
   it.each(["initial", "repair"] as const)("resumes the unique pending input from an %s answer-only proposal without reconstructing its operation", async answerOnly => {
     const setup = await fixture({ pending: true, answerOnly });
     const result = await setup.run();

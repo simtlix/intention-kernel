@@ -1507,7 +1507,7 @@ describe("turn interpretation", () => {
   });
 
   it("repairs a global yes referring to a quotation without retaining an inferred financing intention", async () => {
-    const text = "Sí, quiero cotizar un usado como parte de pago";
+    const text = "SÃ­, quiero cotizar un usado como parte de pago";
     const compiled = await compileAgentDefinition(defineAgent({
       id: agentId("choice.review-test"), version: 1, identity: "A test agent",
       capabilities: [capability("payment.choose"), capability("vehicle.quote")],
@@ -1516,10 +1516,10 @@ describe("turn interpretation", () => {
     const activeInteraction = {
       id: "payment-choice" as never, kind: "choice" as const,
       capabilityId: capabilityId("payment.choose"), requestedFacts: [],
-      goal: "¿Querés sumar opciones de financiación a tu presupuesto?",
+      goal: "Â¿QuerÃ©s sumar opciones de financiaciÃ³n a tu presupuesto?",
       options: [
         { id: "cash", label: "No, al contado", value: { method: "cash" } },
-        { id: "financing", label: "Sí, con financiación", value: { method: "financing" } },
+        { id: "financing", label: "SÃ­, con financiaciÃ³n", value: { method: "financing" } },
       ],
     };
     const quoteIntention = {
@@ -1528,11 +1528,11 @@ describe("turn interpretation", () => {
       references: [], proposedCapability: "vehicle.quote", input: { request: text }, resolution: "resolved",
     };
     const unsupported = {
-      answerToInteraction: { interactionId: activeInteraction.id, value: "financing", evidence: "Sí" },
+      answerToInteraction: { interactionId: activeInteraction.id, value: "financing", evidence: "SÃ­" },
       intentions: [{
         id: "payment-request", objective: "Accept financing",
-        evidence: [{ text: "Sí", meaning: "Inferred financing acceptance", messageIndex: 3 }],
-        references: [], proposedCapability: "payment.choose", input: { request: "Sí" }, resolution: "resolved",
+        evidence: [{ text: "SÃ­", meaning: "Inferred financing acceptance", messageIndex: 3 }],
+        references: [], proposedCapability: "payment.choose", input: { request: "SÃ­" }, resolution: "resolved",
       }, quoteIntention],
       contradictions: [],
     };
@@ -1798,6 +1798,62 @@ describe("turn interpretation", () => {
       kind: "cancel_objective",
       targetId: "purchase.journey",
     })]);
+  });
+
+  it.each(["active", "cancelled"] as const)("ignores redundant cancellations with a %s objective", async status => {
+    const evidence = { text: "Cancel the journey and search", meaning: "replace journey", messageIndex: 3 };
+    const objective = { kind: "cancel_objective", targetId: "purchase.journey", evidence };
+    const occurrence = { kind: "cancel_agenda_item", targetId: "purchase.explore", evidence };
+    const actions = [occurrence, objective, objective];
+    const gateway = new ScriptedGateway({ ...oneSearch, lifecycleActions: actions }, lifecycleReviewed("supported"));
+    const snapshot = buildContextSnapshot({
+      checkpoint: checkpoint({ progression: {
+        objective: { id: objective.targetId, status },
+        occurrences: [{ id: occurrence.targetId, ruleId: "explore", target: { groupId: "explore" },
+          mode: "required", priority: 1, activationFacts: [], status: status === "active" ? "pending" : "declined",
+          presented: true, completedMembers: [] }],
+      } }),
+      currentMessage: { role: "user", content: evidence.text, at: "2026-09-03T10:01:00.000Z" },
+      compiled: await compiledAgent(),
+    });
+    const result = await interpretTurn({ snapshot, gateway, selection: selectedWithControl("product.search"),
+      signal: AbortSignal.timeout(1_000) });
+    expect(result.intentions[0]?.proposedCapability).toBe("product.search");
+    expect(result.lifecycleActions).toEqual(status === "active" ? [objective] : []);
+    expect(gateway.requests.map(request => request.task)).toEqual(
+      status === "active" ? ["turn.interpret", "lifecycle.review"] : ["turn.interpret"]);
+  });
+
+  it("ignores a cancellation repeated after the agenda item was retired", async () => {
+    const targetId = "agenda:step-pending";
+    const evidence = { text: "Cancel the search", meaning: "stop search", messageIndex: 3 };
+    const gateway = new ScriptedGateway({ intentions: [], contradictions: [],
+      lifecycleActions: [{ kind: "cancel_agenda_item", targetId, evidence }] });
+    const snapshot = buildContextSnapshot({
+      checkpoint: checkpoint({ retiredAgendaItemIds: [targetId as never] }),
+      currentMessage: { role: "user", content: evidence.text, at: "2026-09-03T10:01:00.000Z" },
+      compiled: await compiledAgent(),
+    });
+    const result = await interpretTurn({ snapshot, gateway, selection: control, signal: AbortSignal.timeout(1_000) });
+    expect(result.lifecycleActions).toEqual([]);
+    expect(gateway.requests.map(request => request.task)).toEqual(["turn.interpret"]);
+  });
+
+  it("repairs an unknown target even alongside a valid objective cancellation", async () => {
+    const evidence = { text: "Cancel the journey", meaning: "abandon purchase", messageIndex: 3 };
+    const objective = { kind: "cancel_objective", targetId: "purchase.journey", evidence };
+    const batch = { intentions: [], contradictions: [], lifecycleActions: [objective] };
+    const gateway = new ScriptedGateway({ ...batch, lifecycleActions: [
+      objective, { kind: "cancel_agenda_item", targetId: "unknown", evidence },
+    ] }, batch, lifecycleReviewed("supported"));
+    const snapshot = buildContextSnapshot({
+      checkpoint: checkpoint({ progression: { objective: { id: objective.targetId, status: "active" }, occurrences: [] } }),
+      currentMessage: { role: "user", content: evidence.text, at: "2026-09-03T10:01:00.000Z" },
+      compiled: await compiledAgent(),
+    });
+    const result = await interpretTurn({ snapshot, gateway, selection: control, signal: AbortSignal.timeout(1_000) });
+    expect(result.lifecycleActions).toEqual([objective]);
+    expect(gateway.requests.map(request => request.task)).toEqual(["turn.interpret", "turn.interpret.repair", "lifecycle.review"]);
   });
 
   it("repairs a capability shortlist that omitted an explicit objective rejection from an active progression choice", async () => {

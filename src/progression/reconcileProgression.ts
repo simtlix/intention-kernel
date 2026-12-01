@@ -82,7 +82,11 @@ export function reconcileProgression(options: {
   // scheduler; do not recreate the old question through a later objective.
   const waitingForInput = options.checkpoint.interaction === undefined &&
     options.checkpoint.agenda.some(item => waitsForOperationInput(item) && !suspendedIds.has(item.id));
-  if (objective?.status === "completed" || options.deferActivation === true || waitingForInput) {
+  // Settle the failed operation and deliver its explanation before suggesting
+  // unrelated work. A pending group is not recovery from a failed write.
+  const failedThisTurn = (options.results ?? []).some(result =>
+    result.status === "invoked" && result.result.status === "failed");
+  if (objective?.status === "completed" || options.deferActivation === true || waitingForInput || failedThisTurn) {
     return frozenResult({
       checkpoint,
       interactionRequested: false,
@@ -92,9 +96,17 @@ export function reconcileProgression(options: {
   const restore = suspended[0];
   const active = activeInteractionSuspension(checkpoint, options.compiled);
   const boundary = active ?? restore;
+  const blockedWrite = checkpoint.agenda.some(item => item.status === "blocked" &&
+    item.intention.proposedCapability !== undefined &&
+    options.compiled.capabilities.get(item.intention.proposedCapability)?.effect === "write");
   const candidate = [...occurrences]
     .filter((occurrence) => occurrence.status === "pending" && occurrence.mode === "required" &&
       !options.skippedActivationIds?.has(occurrence.id) &&
+      (!("groupId" in occurrence.target) || !blockedWrite ||
+        hasFreshActivation(occurrence, checkpoint.facts, options.results ?? [], options.turnPublications)) &&
+      !("capabilityId" in occurrence.target && (options.results ?? []).some(result =>
+        "capabilityId" in occurrence.target && result.capabilityId === occurrence.target.capabilityId &&
+        result.status === "invoked" && result.result.status === "failed")) &&
       (boundary === undefined || (occurrence.priority < boundary.priority &&
         "capabilityId" in occurrence.target && options.compiled.capabilities.get(occurrence.target.capabilityId)?.effect !== "write" &&
         hasFreshActivation({ ...occurrence, activationFacts: [...occurrence.activationFacts,

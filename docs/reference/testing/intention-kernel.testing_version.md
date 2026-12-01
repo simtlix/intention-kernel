@@ -9,5 +9,5 @@ Package version of these testing helpers, identical to the runtime's VERSION.
 **Signature:**
 
 ```typescript
-TESTING_VERSION: "0.10.0"
+TESTING_VERSION: "0.11.6"
 ```

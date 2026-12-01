@@ -324,6 +324,7 @@ export interface DurableTurnResult<T = unknown> {
 export interface DurableTurnScope {
     readonly checkpoint: KernelCheckpoint | null;
     commit<T>(result: DurableTurnResult<T>, outbox?: readonly KernelEvent[]): Promise<void>;
+    readonly pendingDeliveries?: readonly PendingDelivery[];
     readonly priorResult: DurableTurnResult | null;
     runEffect<T>(effect: DurableEffectIdentity, operation: (authority: EffectAuthority) => Promise<T>): Promise<EffectExecution<T>>;
 }
@@ -555,6 +556,7 @@ export interface KernelCheckpoint {
     readonly interaction?: Interaction;
     readonly messages: readonly ConversationMessage[];
     readonly progression?: ProgressionState;
+    readonly retiredAgendaItemIds?: readonly AgendaItem["id"][];
     readonly revision: number;
     readonly schemaVersion: 1;
 }
@@ -732,6 +734,13 @@ export interface ModelResult<T> {
 export interface ModelUsage {
     readonly inputTokens?: number;
     readonly outputTokens?: number;
+}
+
+// @public
+export interface PendingDelivery {
+    readonly artifacts: readonly Artifact[];
+    readonly evidence: readonly EvidenceRecord[];
+    readonly response: CanonicalResponse;
 }
 
 // @public
@@ -984,6 +993,6 @@ export type ValidationResult<T> = {
 };
 
 // @public
-export const VERSION: "0.10.0";
+export const VERSION: "0.11.6";
 
 ```

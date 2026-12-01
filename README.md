@@ -294,6 +294,12 @@ The function above is application code. Pass your compiled agent, the suite defi
 
 See [Evaluating from your project](https://simtlix.github.io/intention-kernel/guide/evaluation/quick-start.html) for a complete suite, or the [detailed evaluation guide](https://simtlix.github.io/intention-kernel/guide/evaluation.html) for multiple turns, variants, assertion composition, business evaluators, and coding-agent iteration.
 
+## Pending delivery from an interrupted turn
+
+A host durability adapter may supply `DurableTurnScope.pendingDeliveries` for real outcomes that were recorded before a response was delivered. Each entry carries canonical acknowledgment text, its original evidence, and artifacts. The composer preserves required acknowledgments alongside the current answer or question. These historical outcomes do not become current working facts or authorize another operation.
+
+The host remains responsible for input ordering, deciding whether a response is still current, atomically committing publication, retaining external effect receipts, and preventing duplicate writes. Rejecting a speculative checkpoint must not erase a real effect. Mark pending deliveries acknowledged only when the response is authorized for publication.
+
 ## Documentation
 
 - [Documentation site](https://simtlix.github.io/intention-kernel/)

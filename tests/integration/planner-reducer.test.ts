@@ -207,6 +207,7 @@ describe("turn planner", () => {
     expect(plan.steps).toEqual([]);
     expect(plan.responseGoal).toContain("cancelled");
     expect(reduction.checkpoint.agenda).toEqual([]);
+    expect(reduction.checkpoint.retiredAgendaItemIds).toContain("agenda:step-pending");
     expect(reduction.checkpoint.interaction).toBeUndefined();
   });
 
@@ -269,6 +270,7 @@ describe("turn planner", () => {
 
     expect(plan.cancelledObjectiveIds).toEqual(["purchase.journey"]);
     expect(reduction.checkpoint.agenda).toEqual([]);
+    expect(reduction.checkpoint.retiredAgendaItemIds).toContain("agenda:step-pending");
     expect(reduction.checkpoint.interaction).toBeUndefined();
     expect(reduction.checkpoint.progression?.objective?.status).toBe("cancelled");
     expect(reduction.checkpoint.progression?.occurrences[0]).toMatchObject({

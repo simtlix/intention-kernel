@@ -63,6 +63,8 @@ export interface ContextSnapshot {
   readonly currentMessage: ConversationMessage & { readonly index: number };
   readonly facts: readonly FactRecord[];
   readonly agenda: readonly AgendaItem[];
+  /** Server-known retired agenda IDs for validating repeated cancellations. */
+  readonly retiredAgendaItemIds?: KernelCheckpoint["retiredAgendaItemIds"];
   /** Current configured objective and fact-triggered progression occurrences. */
   readonly progression?: KernelCheckpoint["progression"];
   readonly interaction?: Interaction;
@@ -176,6 +178,7 @@ export function buildContextSnapshot(options: BuildContextSnapshotOptions): Cont
     currentMessage: { ...options.currentMessage, index: totalMessages },
     facts: options.checkpoint.facts,
     agenda: options.checkpoint.agenda,
+    ...(options.checkpoint.retiredAgendaItemIds === undefined ? {} : { retiredAgendaItemIds: options.checkpoint.retiredAgendaItemIds }),
     ...(options.checkpoint.progression === undefined ? {} : { progression: options.checkpoint.progression }),
     ...(options.checkpoint.interaction === undefined
       ? {}

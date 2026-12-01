@@ -336,6 +336,13 @@ export function createRuntimeNodes(dependencies: RuntimeNodeDependencies) {
           : undefined;
         // Persist accepted progression actions even when a dependency wins the
         // next execution slot; otherwise replacing currentPlan loses the exit.
+        for (const occurrence of combinedReduction.checkpoint.progression?.occurrences ?? []) {
+          const target = occurrence.target;
+          if ("capabilityId" in target && combinedReduction.results.some(result =>
+            result.capabilityId === target.capabilityId && result.status === "invoked" && result.result.status === "failed")) {
+            attemptedProgressionOccurrences.add(occurrence.id);
+          }
+        }
         progression = reconcileProgression({
           checkpoint: combinedReduction.checkpoint,
           compiled: state.invocation.compiled,
@@ -545,6 +552,7 @@ export function createRuntimeNodes(dependencies: RuntimeNodeDependencies) {
       const reduction = requireState(state.reduction, "reduction");
       const protectedCanonicalMessage = reduction.checkpoint.interaction?.protectedCanonicalMessage;
       const responseInput = {
+        ...(state.invocation.scope.pendingDeliveries === undefined ? {} : { pendingDeliveries: state.invocation.scope.pendingDeliveries }),
         plan: requireState(state.plan, "plan"),
         reduction,
         context: requireState(state.snapshot, "snapshot"),

@@ -1055,6 +1055,17 @@ Provider metadata returned for observability and cost accounting.
 </td></tr>
 <tr><td>
 
+[PendingDelivery](./intention-kernel.pendingdelivery.md)
+
+
+</td><td>
+
+Receipt-backed historical outcome which has not yet been delivered to the user. The host must retain the original subject and evidence. This does not publish current facts, execute work, or authorize a new operation. Canonical claims undergo the same grounding validation as current capability responses.
+
+
+</td></tr>
+<tr><td>
+
 [PolicyDefinition](./intention-kernel.policydefinition.md)
 
 

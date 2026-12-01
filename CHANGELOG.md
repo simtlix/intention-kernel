@@ -2,6 +2,34 @@
 
 All notable changes are documented here. The project follows Semantic Versioning after `1.0.0`; during `0.x`, a minor release may change the public API.
 
+## 0.11.6
+
+- Ignore repeated or already settled lifecycle cancellations and targets covered by a cancelled objective. Unknown targets still require repair.
+
+## 0.11.5
+
+- Suppress automatic progression menus and operations in a turn with a failed capability, including failures outside the pending group. Preserve the failure explanation and durable write receipts.
+
+## 0.11.4
+
+- Deliver an existing verified canonical response on model truncation or provider failure during composition, without repeating business operations.
+
+## 0.11.3
+
+- Bind every generated interaction answer to the active interaction and forbid answers when none exists.
+- Do not repeat failed dependency work through automatic progression in the same turn.
+- Preserve capability failure explanations in canonical delivery instead of masking them with a next-step question.
+
+## 0.11.2 - 2026-11-05
+
+- Bind resolved intention generation and repair to each selected capability input contract. Require mandatory inputs before model generation while preserving null/absent contracts, interaction-only answers, and runtime validation.
+- Keep local schema references scoped to their operation, including compound requests with different contracts.
+
+## 0.11.0 - 2026-10-23
+
+- Add optional receipt-backed `DurableTurnScope.pendingDeliveries` with canonical acknowledgments, evidence, and artifacts. Preserve historical delivery obligations alongside current responses without adding working facts or completed plan steps.
+- Keep historical acknowledgments from masking uncovered current results when response composition fails. Existing adapters can omit the new field.
+
 ## 0.10.0 - 2026-09-23
 
 - Add fact-conditioned group members with matching filtered prompts and semantic examples. Unverified actions remain available on explicit request but are not offered automatically.

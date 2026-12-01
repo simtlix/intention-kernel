@@ -88,6 +88,41 @@ async function fixture(retryable = false, group = false) {
 }
 
 describe("failed progression operation is not new automatic consent", () => {
+  it("does not open an unrelated group after another operation fails", async () => {
+    const { run, compiled } = await fixture(false, true);
+    const initial = await run("begin");
+    const checkpoint = { ...initial.checkpoint };
+    delete checkpoint.interaction;
+    const result = reconcileProgression({ checkpoint, compiled, results: [{ status: "invoked", stepId: "other" as never,
+      capabilityId: capabilityId("work.begin"), result: { status: "failed", issue: {
+        code: "NOT_DISPATCHED", message: "Cannot prepare the operation.", retryable: false,
+      } } }] });
+    expect(result.interactionRequested).toBe(false);
+    expect(result.checkpoint.interaction).toBeUndefined();
+    const blocked: KernelCheckpoint = { ...result.checkpoint, agenda: [{ id: "blocked-write" as never,
+      intention: { id: "blocked-intention" as never, objective: "Unresolved write", evidence: [], references: [], proposedCapability: capabilityId("work.write"),
+        input: {}, resolution: "resolved" }, status: "blocked", missingFacts: [], dependencies: [] }] };
+    expect(reconcileProgression({ checkpoint: blocked, compiled }).interactionRequested).toBe(false);
+  });
+
+  it("does not automatically repeat a retryable dependency failure through progression in the same turn", async () => {
+    const { run, compiled } = await fixture(true);
+    const initial = await run("begin");
+    const base = { ...initial.checkpoint };
+    delete base.interaction;
+    const checkpoint: KernelCheckpoint = { ...base, progression: { occurrences: (base.progression?.occurrences ?? []).map(entry => {
+      const rest = { ...entry };
+      delete rest.activeMember;
+      return { ...rest, status: "pending" };
+    }) } };
+    const result = reconcileProgression({ checkpoint, compiled, results: [{ status: "invoked", stepId: "dependency" as never,
+      capabilityId: capabilityId("work.write"), result: { status: "failed", issue: { code: "TEMPORARY", message: "Try later.", retryable: true } } }] });
+    expect(result.activation).toBeUndefined();
+    expect(result.interactionRequested).toBe(false);
+    // A later turn may retry; only attempts already failed in this turn are excluded.
+    expect(reconcileProgression({ checkpoint: result.checkpoint, compiled }).activation?.capabilityId).toBe("work.write");
+  });
+
   it("does not recreate confirmation after a nonretryable uncertain write, including a later turn", async () => {
     const { run, counts, assertUncertaintyPreserved, compiled } = await fixture();
     const initial = await run("begin");
@@ -123,11 +158,13 @@ describe("failed progression operation is not new automatic consent", () => {
     expect(result.checkpoint.progression?.occurrences[0]?.activeMember).toBe("work.write");
   });
 
-  it("retains existing retryable progression behavior rather than treating all failures as permanent", async () => {
+  it("keeps retryable progression available on a later turn without immediately repeating it", async () => {
     const { run, counts } = await fixture(true);
     await run("begin");
     const failed = await run("confirm");
-    expect(failed.checkpoint.interaction?.kind).toBe("confirmation");
+    expect(failed.checkpoint.interaction).toBeUndefined();
+    const retry = await run("idle");
+    expect(retry.checkpoint.interaction?.kind).toBe("confirmation");
     expect(counts()).toEqual({ attempts: 1, effects: 0 });
   });
 

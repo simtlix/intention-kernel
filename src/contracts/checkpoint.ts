@@ -28,6 +28,8 @@ export interface KernelCheckpoint {
   readonly facts: readonly FactRecord[];
   /** Operations intentionally retained between turns. */
   readonly agenda: readonly AgendaItem[];
+  /** IDs of former agenda entries retained to recognize idempotent cancellation requests. */
+  readonly retiredAgendaItemIds?: readonly AgendaItem["id"][];
   /** Primary user interaction awaiting an answer, when present. */
   readonly interaction?: Interaction;
   /** Durable receipts for coordinated external effects. */

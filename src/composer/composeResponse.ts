@@ -63,11 +63,19 @@ export async function composeResponse(options: {
   // never rewrite their claims or weaken the exactly-once grounding contract.
   const overlappingCopy = canonicalMessage !== undefined && (delivery.requiredResponses ?? []).some(response =>
     canonicalMessage.indexOf(response.message) !== canonicalMessage.lastIndexOf(response.message));
-  const canDeliverCompleted = completedResponses.length === options.brief.completed.length && !overlappingCopy;
+  const canDeliverCompleted = completedResponses.length === options.brief.completed.length +
+    (options.delivery?.pendingResponseCount ?? 0) && !overlappingCopy;
   const decision = options.brief.decision?.mode;
   const hasSeparateDecision = decision === "control" || decision === "selected_with_control" || decision === "no_match";
   const collectingOnly = options.brief.completed.length === 0 &&
     delivery.interaction !== undefined && delivery.interaction.mode !== "optional";
+  // A failed operation with no new interaction must not be disguised as a
+  // successfully prepared next step. Its server-authored explanation is enough.
+  if (options.brief.issues.length > 0 && options.brief.completed.length === 0 &&
+    delivery.interaction === undefined && hasRequiredResults && !hasSeparateDecision) {
+    const fallback = verifiedCanonicalFallback(options.brief, delivery);
+    if (fallback !== undefined) return fallback;
+  }
   // Models cannot add outcomes or decisions to a response that the server already
   // supplies in full. Mixed work without authored copy, issues and lifecycle
   // acknowledgements still need the existing natural composition path.
@@ -81,7 +89,8 @@ export async function composeResponse(options: {
   try {
     return await composeGroundedResponse(options);
   } catch (error) {
-    if (isStructuralModelFailure(error)) {
+    if (isStructuralModelFailure(error) || (error instanceof ModelGatewayError &&
+      ["MODEL_OUTPUT_TRUNCATED", "MODEL_PROVIDER_FAILURE"].includes(error.code))) {
       const fallback = verifiedCanonicalFallback(options.brief, delivery);
       if (fallback !== undefined) return fallback;
     }
@@ -146,7 +155,8 @@ function deliveryBrief(brief: ResponseBrief, delivery: ResponseDelivery): Respon
 function verifiedCanonicalFallback(brief: ResponseBrief, delivery: ResponseDelivery): TurnResponse | undefined {
   const fallback = delivery.canonicalFallback;
   const hasRequiredResults = (delivery.requiredResponses?.length ?? 0) > 0;
-  if (hasRequiredResults && delivery.completedResponses !== undefined && delivery.completedResponses.length < brief.completed.length) return undefined;
+  if (hasRequiredResults && delivery.completedResponses !== undefined &&
+    delivery.completedResponses.length - (delivery.pendingResponseCount ?? 0) < brief.completed.length) return undefined;
   const authoritativeBrief = deliveryBrief(brief, delivery);
   if (fallback === undefined || verifyGrounding(fallback, authoritativeBrief).length > 0 ||
     requiredInvitationIssues(fallback, authoritativeBrief).length > 0) return undefined;

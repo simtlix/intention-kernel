@@ -58,6 +58,27 @@ Latest checkpoint loaded while holding the thread lease.
 </td></tr>
 <tr><td>
 
+[pendingDeliveries?](./intention-kernel.durableturnscope.pendingdeliveries.md)
+
+
+</td><td>
+
+`readonly`
+
+
+</td><td>
+
+readonly [PendingDelivery](./intention-kernel.pendingdelivery.md)<!-- -->\[\]
+
+
+</td><td>
+
+_(Optional)_ Historical outcomes to acknowledge in this response; absent for ordinary turns. The host atomically marks them delivered with a successful commit. If commit rejects a superseded draft, they remain pending for a subsequent attempt.
+
+
+</td></tr>
+<tr><td>
+
 [priorResult](./intention-kernel.durableturnscope.priorresult.md)
 
 

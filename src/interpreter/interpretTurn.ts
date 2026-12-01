@@ -77,6 +77,11 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
     capabilities.map(capability => capability.id),
     options.snapshot.interaction,
     selection.mode,
+    await Promise.all(capabilities.map(async capability => ({
+      id: capability.id,
+      schema: capability.inputSchema,
+      required: !(await options.compiled?.capabilities.get(capability.id)?.input.validate(undefined))?.ok,
+    }))),
   );
   const initialRequest: ModelRequest<IntentionBatch> = {
     task: "turn.interpret",
@@ -92,13 +97,18 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
     capabilities,
     signal: options.signal,
   };
+  function prepareBatch(value: IntentionBatch) {
+    const batch = effectiveCancellations(value, options.snapshot);
+    const answered = canonicalizeInteractionAnswer(withValidatedAnswer(batch, options), options.snapshot);
+    return withClickedOperationInput(answered, options);
+  }
   const initial = await options.gateway.invoke(initialRequest);
   const initialValidation = await intentionBatchSchema.validate(initial.value);
   const initialBatch = initialValidation.ok
-    ? canonicalizeInteractionAnswer(withValidatedAnswer(initialValidation.value, options), options.snapshot)
+    ? await prepareBatch(initialValidation.value)
     : undefined;
   const initialIssues = initialValidation.ok
-    ? await validatedInterpretationIssues(initialBatch as IntentionBatch, selection, options)
+    ? await validatedInterpretationIssues(initialBatch as IntentionBatch, selection, options, initialValidation.value)
     : initialValidation.issues;
   if (initialBatch !== undefined && initialIssues.length === 0) return initialBatch;
 
@@ -119,7 +129,7 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
   const repaired = await options.gateway.invoke(repairRequest);
   const repairedValidation = await intentionBatchSchema.validate(repaired.value);
   const repairedBatch = repairedValidation.ok
-    ? canonicalizeInteractionAnswer(withValidatedAnswer(repairedValidation.value, options), options.snapshot)
+    ? await prepareBatch(repairedValidation.value)
     : undefined;
   const activeCapabilities = new Set([
     options.snapshot.interaction?.capabilityId,
@@ -158,7 +168,7 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
   const repairedIssues = changedSupportedAnswer
     ? [{ message: "Repair must preserve the already-supported interaction ID and answer value while removing unsupported additional operations.", path: ["answerToInteraction"] }]
     : repairedValidation.ok
-    ? await validatedInterpretationIssues(repairedBatch as IntentionBatch, repairSelection, options,
+    ? await validatedInterpretationIssues(repairedBatch as IntentionBatch, repairSelection, options, repairedValidation.value,
       initialIssues.some((issue) => "code" in issue && issue.code === "UNSUPPORTED_PROGRESSION_EXIT"))
     : repairedValidation.issues;
   if (repairedBatch !== undefined && repairedIssues.length === 0) return repairedBatch;
@@ -169,6 +179,30 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
     retryable: false,
     context: { task: "turn.interpret", attempts: 2, issues: JSON.stringify(repairedIssues) },
   });
+}
+
+/** Drop only cancellations whose lack of effect is established by the checkpoint or this batch. */
+function effectiveCancellations(batch: IntentionBatch, snapshot: ContextSnapshot): IntentionBatch {
+  const actions = batch.lifecycleActions;
+  if (!actions?.length) return batch;
+  const objective = snapshot.progression?.objective;
+  const cancelsObjective = objective?.status === "active" && actions.some(action =>
+    action.kind === "cancel_objective" && action.targetId === objective.id);
+  const seen = new Set<string>();
+  const remaining = actions.filter(action => {
+    const key = `${action.kind}:${action.targetId}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    if (action.kind === "cancel_objective") {
+      return action.targetId !== objective?.id || objective.status === "active";
+    }
+    if (snapshot.agenda.some(item => item.id === action.targetId)) return !cancelsObjective;
+    if (snapshot.retiredAgendaItemIds?.includes(action.targetId)) return false;
+    const occurrence = snapshot.progression?.occurrences.find(item => item.id === action.targetId);
+    if (!occurrence) return true; // Unknown targets still go through validation and repair.
+    return !cancelsObjective && (occurrence.status === "pending" || occurrence.status === "active");
+  });
+  return remaining.length === actions.length ? batch : { ...batch, lifecycleActions: remaining };
 }
 
 /** Bind only a review of this exact message and current server-owned choice. */
@@ -183,6 +217,24 @@ function bindReviewedChoice(selection: CapabilitySelection, snapshot: ContextSna
     throw new ModelGatewayError({ code: "CAPABILITY_SELECTION_INVALID", message: "Choice review does not bind the current message and interaction.", retryable: false });
   }
   return { interactionId: interaction.id, value: structuredClone(option.value), evidence: reviewed.evidence, rationale: reviewed.rationale };
+}
+
+/** Restore only an omitted wrapper for the exact server-validated clicked operation. */
+async function withClickedOperationInput(batch: IntentionBatch, options: InterpretTurnOptions): Promise<IntentionBatch> {
+  const { snapshot, compiled } = options;
+  const selection = snapshot.interactionSelection;
+  if (selection === undefined || snapshot.interaction?.id !== selection.interactionId) return batch;
+  const target = snapshot.interaction.options?.find(option => option.id === selection.optionId)?.targetCapabilityId;
+  const capability = target === undefined ? undefined : compiled?.capabilities.get(target);
+  if (capability?.effect !== "read" || capability.automation === undefined) return batch;
+  const automation = capability.automation;
+  const intentions = await Promise.all(batch.intentions.map(async intention => {
+    if (intention.resolution !== "resolved" || intention.proposedCapability !== target || intention.input != null) return intention;
+    const input = automation.createInput({ currentMessage: snapshot.currentMessage, facts: snapshot.facts });
+    const validation = await capability.input.validate(input);
+    return validation.ok ? { ...intention, input: validation.value } : intention;
+  }));
+  return { ...batch, intentions };
 }
 
 function withValidatedAnswer(batch: IntentionBatch, options: InterpretTurnOptions): IntentionBatch {
@@ -276,6 +328,7 @@ async function validatedInterpretationIssues(
   batch: IntentionBatch,
   selection: CapabilitySelection,
   options: InterpretTurnOptions,
+  proposal: IntentionBatch,
   progressionExitAlreadyRejected = false,
 ) {
   const interaction = options.snapshot.interaction;
@@ -294,7 +347,7 @@ async function validatedInterpretationIssues(
     });
     if (emptyMemberIssues.length > 0) return emptyMemberIssues;
   }
-  const boundaryIssues = interpretationBoundaryIssues(batch, selection, options.snapshot);
+  const boundaryIssues = interpretationBoundaryIssues(batch, selection, options.snapshot, (proposal.lifecycleActions?.length ?? 0) > 0);
   if (boundaryIssues.length > 0) return boundaryIssues;
   const inputIssues = options.compiled === undefined ? [] : await reviewOperationInputs({
     batch, compiled: options.compiled, snapshot: options.snapshot,
@@ -347,6 +400,7 @@ function interpretationBoundaryIssues(
   batch: IntentionBatch,
   selection: CapabilitySelection,
   snapshot: ContextSnapshot,
+  proposedCancellation: boolean,
 ): readonly Readonly<{ message: string; path: readonly (string | number)[] }>[] {
   const answerOwner = interactionAnswerOwner(batch, snapshot);
   const collectionOwner = resolveInteractionAnswerOwner(snapshot, batch.answerToInteraction);
@@ -376,7 +430,7 @@ function interpretationBoundaryIssues(
     : selection.mode === "selected_with_control" &&
         batch.intentions.length === 0 &&
         !resumesPendingInput &&
-        (batch.lifecycleActions?.length ?? 0) === 0
+        !proposedCancellation
       ? [{
           message: "A selected-with-control capability set requires an intention or a lifecycle action.",
           path: ["intentions"],
@@ -442,7 +496,6 @@ function interpretationBoundaryIssues(
   });
   const agendaIds = new Set(snapshot.agenda.map((item) => item.id));
   const objectiveId = snapshot.progression?.objective?.id;
-  const seenTargets = new Set<string>();
   const lifecycleActionIssues = (batch.lifecycleActions ?? []).flatMap((action, actionIndex) => {
     const validTarget = action.kind === "cancel_agenda_item"
       ? agendaIds.has(action.targetId)
@@ -453,21 +506,12 @@ function interpretationBoundaryIssues(
         path: ["lifecycleActions", actionIndex, "targetId"],
       }];
     }
-    const targetKey = `${action.kind}:${action.targetId}`;
-    if (seenTargets.has(targetKey)) {
-      return [{
-        message: "A lifecycle target may be cancelled only once per turn.",
-        path: ["lifecycleActions", actionIndex, "targetId"],
-      }];
-    }
-    seenTargets.add(targetKey);
     return [];
   });
   const lifecycleControlAuthorized = selection.mode === "control" || selection.mode === "selected_with_control";
-  const lifecycleActionCount = batch.lifecycleActions?.length ?? 0;
-  const controlIssues = selection.mode === "control" && lifecycleActionCount === 0
+  const controlIssues = selection.mode === "control" && !proposedCancellation
     ? [{ message: "Control-only selection requires at least one valid lifecycle action.", path: ["lifecycleActions"] }]
-    : !lifecycleControlAuthorized && lifecycleActionCount > 0
+    : !lifecycleControlAuthorized && proposedCancellation
       ? [{ message: "Capability selection did not authorize lifecycle cancellation. Remove lifecycleActions and preserve the selected capability operation.", path: ["lifecycleActions"] }]
       : [];
   const progressionContinuationIssues = requiredProgressionContinuationIssues(batch, snapshot);
