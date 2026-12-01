@@ -171,7 +171,15 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
     ? await validatedInterpretationIssues(repairedBatch as IntentionBatch, repairSelection, options, repairedValidation.value,
       initialIssues.some((issue) => "code" in issue && issue.code === "UNSUPPORTED_PROGRESSION_EXIT"))
     : repairedValidation.issues;
-  if (repairedBatch !== undefined && repairedIssues.length === 0) return repairedBatch;
+  if (repairedBatch !== undefined && repairedIssues.length === 0) {
+    const active = options.snapshot.interaction;
+    const rejectedChoice = initialIssues.some(issue => "code" in issue && issue.code === "UNSUPPORTED_CHOICE_ANSWER");
+    if (active?.kind === "choice" && rejectedChoice && repairedBatch.answerToInteraction === undefined &&
+      repairedBatch.intentions.length === 0 && !repairedBatch.lifecycleActions?.length) {
+      return { ...repairedBatch, clarifyChoiceId: active.id };
+    }
+    return repairedBatch;
+  }
 
   throw new ModelGatewayError({
     code: "MODEL_OUTPUT_INVALID",

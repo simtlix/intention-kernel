@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { CapabilityIssue } from "../contracts/capability.js";
 import type { AgentResponseFallbacks } from "../contracts/agent.js";
 import type { EvidenceRecord } from "../contracts/facts.js";
@@ -97,7 +98,16 @@ export function buildResponseBrief(options: ResponseInput): ResponseBrief {
           evidence: decision.evidence,
         },
       }];
+  const delivery = buildResponseDelivery(options);
+  const previousChoice = delivery.interaction === undefined && options.context?.interaction?.kind === "choice" &&
+    options.context.interaction.id === options.reduction.checkpoint.interaction?.id
+    ? options.context.interaction : undefined;
   const evidence = uniqueEvidence([
+    ...(previousChoice === undefined || previousChoice.protectedCanonicalMessage !== undefined ? [] : [{
+      id: evidenceId("conversation.previous-choice"), source: "capability" as const,
+      content: "Previously offered labels, for answering clarification requests. This turn does not publish this menu.",
+      data: { labels: (previousChoice.options ?? []).map(option => option.label) },
+    }]),
     ...(options.pendingDeliveries ?? []).flatMap(item => item.evidence),
     ...configuredAgentEvidence,
     ...issueEvidence,
@@ -111,9 +121,15 @@ export function buildResponseBrief(options: ResponseInput): ResponseBrief {
     step.capabilityId === undefined || step.disposition === "reject" ? [] : [step.capabilityId],
   ));
   const context = options.context;
-  const delivery = buildResponseDelivery(options);
+  const conversational = decision?.mode === "conversational" && options.plan.steps.length === 0;
+  let responseGoal = options.plan.responseGoal;
+  if (delivery.interaction === undefined && delivery.artifacts.length === 0 && (previousChoice !== undefined || conversational)) {
+    if (previousChoice !== undefined && conversational) responseGoal = "Address the current message directly.";
+    responseGoal += " No selection controls are being sent in this reply. Do not direct the user to buttons or claim to show new options.";
+    if (previousChoice !== undefined) responseGoal += " If asked which options were offered previously, explain the relevant historical labels in text.";
+  }
   const brief: ResponseBrief = {
-    responseGoal: options.plan.responseGoal,
+    responseGoal,
     ...(context === undefined ? {} : {
       conversation: {
         currentMessage: redactModelValue(context.currentMessage.content, redactions),
@@ -217,10 +233,24 @@ export function buildResponseDelivery(options: ResponseInput): ResponseDelivery 
   const failures: CanonicalResponse[] = [...new Set(options.reduction.results.flatMap(execution =>
     execution.status === "invoked" && execution.result.status === "failed"
       ? [execution.result.issue.message] : []))].map(message => ({ message, claims: [], required: true }));
-  const interactionFallback = options.reduction.checkpoint.interaction === undefined
+  const active = options.reduction.checkpoint.interaction;
+  // Keep the choice in the checkpoint for a later click. Only deliver a menu
+  // now if this turn produced it or explicitly requested it again.
+  // A progression group can keep its ID while publishing different remaining options.
+  const prior = options.context?.interaction;
+  const carriedChoice = active?.kind === "choice" && active.id === prior?.id &&
+    active.goal === prior.goal && isDeepStrictEqual(active.options, prior.options) &&
+    options.plan.interaction?.id !== active.id && !options.reduction.results.some(execution =>
+      execution.status === "invoked" && "interaction" in execution.result && execution.result.interaction?.id === active.id);
+  const repeatQuote = options.batch?.repeatChoiceRequest;
+  const repeatRequested = repeatQuote !== undefined && options.batch?.answerToInteraction === undefined &&
+    options.context?.currentMessage.content.includes(repeatQuote);
+  const needsClarification = active !== undefined && options.batch?.clarifyChoiceId === active.id;
+  const offered = carriedChoice && !repeatRequested && !needsClarification ? undefined : active;
+  const interactionFallback = offered === undefined
     ? undefined
     : {
-        message: options.reduction.checkpoint.interaction.goal,
+        message: offered.goal,
         claims: [],
       };
   const requiredResponses = [...responses.filter((response) => response.required === true), ...failures];
@@ -239,9 +269,7 @@ export function buildResponseDelivery(options: ResponseInput): ResponseDelivery 
     ? { message: options.responseFallbacks.unsupportedIntention, claims: [] }
     : undefined;
   // Protected confirmation copy is supplied separately to the composer.
-  const interaction = options.reduction.checkpoint.interaction === undefined
-    ? undefined
-    : { ...options.reduction.checkpoint.interaction };
+  const interaction = offered === undefined ? undefined : { ...offered };
   if (interaction !== undefined) delete interaction.protectedCanonicalMessage;
   const completedCount = options.reduction.results.filter((execution) =>
     execution.status === "invoked" && execution.result.status === "completed" &&

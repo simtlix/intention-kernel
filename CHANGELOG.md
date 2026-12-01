@@ -2,6 +2,10 @@
 
 All notable changes are documented here. The project follows Semantic Versioning after `1.0.0`; during `0.x`, a minor release may change the public API.
 
+## Unreleased
+
+- Keep pending choices available for later selection. Publish a menu when it changes or the user explicitly requests it again, and use historical labels for clarifications.
+
 ## 0.11.6
 
 - Ignore repeated or already settled lifecycle cancellations and targets covered by a cancelled objective. Unknown targets still require repair.

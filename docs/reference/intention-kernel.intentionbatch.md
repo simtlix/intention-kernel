@@ -58,6 +58,27 @@ _(Optional)_ Structured answer to the active interaction, when clearly present.
 </td></tr>
 <tr><td>
 
+[clarifyChoiceId?](./intention-kernel.intentionbatch.clarifychoiceid.md)
+
+
+</td><td>
+
+`readonly`
+
+
+</td><td>
+
+[InteractionAnswer](./intention-kernel.interactionanswer.md)<!-- -->\["interactionId"\]
+
+
+</td><td>
+
+_(Optional)_ Active choice to clarify after the kernel rejects an attempted selection during repair.
+
+
+</td></tr>
+<tr><td>
+
 [contradictions](./intention-kernel.intentionbatch.contradictions.md)
 
 
@@ -116,6 +137,27 @@ readonly [LifecycleAction](./intention-kernel.lifecycleaction.md)<!-- -->\[\]
 </td><td>
 
 _(Optional)_ Explicit lifecycle changes for pending work, kept separate from business capabilities.
+
+
+</td></tr>
+<tr><td>
+
+[repeatChoiceRequest?](./intention-kernel.intentionbatch.repeatchoicerequest.md)
+
+
+</td><td>
+
+`readonly`
+
+
+</td><td>
+
+string
+
+
+</td><td>
+
+_(Optional)_ Current-message quote explicitly requesting another delivery of the active choice.
 
 
 </td></tr>

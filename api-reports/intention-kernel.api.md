@@ -450,9 +450,11 @@ export function getKernelPromptDefinitions(): readonly ModelPromptDefinition[];
 // @public
 export interface IntentionBatch {
     readonly answerToInteraction?: InteractionAnswer;
+    readonly clarifyChoiceId?: InteractionAnswer["interactionId"];
     readonly contradictions: readonly Contradiction[];
     readonly intentions: readonly IntentionRequest[];
     readonly lifecycleActions?: readonly LifecycleAction[];
+    readonly repeatChoiceRequest?: string;
 }
 
 // @public

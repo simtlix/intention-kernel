@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { capabilityId, interactionId } from "../../src/contracts/ids.js";
+import { buildResponseBrief, buildResponseDelivery } from "../../src/composer/buildResponseBrief.js";
 import type { Interaction } from "../../src/contracts/interaction.js";
 import type { ModelGateway, ModelRequest, ModelResult } from "../../src/contracts/model.js";
 import type { ContextSnapshot } from "../../src/context/buildContextSnapshot.js";
@@ -74,5 +75,56 @@ describe("ordinary choice navigation controls", () => {
       currentChoice: { id: choice.id, options: [{ position: 1 }, { position: 2 }] },
       proposedOption: { position: 2, ...control },
     });
+  });
+});
+
+describe("delivery of a pending choice", () => {
+  const state = (interaction = choice, message = "Which options did you offer?") => ({
+    plan: { steps: [], responseGoal: "Respond" },
+    context: { ...context, interaction: choice, currentMessage: { ...context.currentMessage, content: message } },
+    reduction: {
+      checkpoint: { schemaVersion: 1 as const, revision: 1, agentFingerprint: "demo", interaction,
+        facts: [], agenda: [], effects: [], messages: [] },
+      evidence: [], issues: [], results: [], artifacts: [], publishedFacts: [], invalidatedFacts: [],
+    },
+  });
+
+  it("keeps an unchanged choice clickable and exposes only its historical labels to the composer", () => {
+    const options = state();
+    expect(buildResponseDelivery(options).interaction).toBeUndefined();
+    expect(buildResponseDelivery(options).canonicalFallback).toBeUndefined();
+    const historical = buildResponseBrief(options).evidence.find(item => item.id === "conversation.previous-choice");
+    expect(historical?.data).toEqual({ labels: choice.options?.map(option => option.label) });
+    expect(options.reduction.checkpoint.interaction).toEqual(choice);
+    const protectedChoice = { ...choice, protectedCanonicalMessage: "Private" };
+    const guarded = state(protectedChoice);
+    expect(buildResponseBrief({ ...guarded, context: { ...guarded.context, interaction: protectedChoice } })
+      .evidence.some(item => item.id === "conversation.previous-choice")).toBe(false);
+  });
+
+  it("requires an exact current quote to resend the unchanged menu and preserves option IDs", async () => {
+    const quote = "Show the menu again";
+    const options = state(choice, quote);
+    const gateway: ModelGateway = { invoke: <T>(request: ModelRequest<T>) => {
+      const value = request.task === "turn.interpret"
+        ? { intentions: [], contradictions: [], repeatChoiceRequest: quote }
+        : { verdict: "unsupported", optionId: null, rationale: "The message asks to see the menu again." };
+      return Promise.resolve({ value: value as T, provider: "test", model: "test" });
+    } };
+    const batch = await interpretTurn({ snapshot: options.context, gateway, signal: AbortSignal.timeout(2000),
+      selection: { mode: "conversational", capabilityIds: [], evidence: [], rationale: "Resend the menu" } });
+    expect(batch.repeatChoiceRequest).toBe(quote);
+    expect(buildResponseDelivery({ ...options, batch }).interaction).toEqual(choice);
+    expect(buildResponseDelivery({ ...state(choice, "thanks"), batch }).interaction).toBeUndefined();
+    expect(buildResponseDelivery({ ...options, batch: { ...batch, answerToInteraction: {
+      interactionId: choice.id, value: control.value, evidence: quote,
+    } } }).interaction).toBeUndefined();
+  });
+
+  it("publishes a refreshed menu even when it reuses the previous interaction ID", () => {
+    const updated = { ...choice, options: [control] };
+    expect(buildResponseDelivery(state(updated)).interaction).toEqual(updated);
+    const options = state();
+    expect(buildResponseDelivery({ ...options, plan: { ...options.plan, interaction: choice } }).interaction).toEqual(choice);
   });
 });

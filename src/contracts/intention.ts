@@ -72,6 +72,10 @@ export type LifecycleAction =
 
 /** Complete semantic interpretation of one user turn. */
 export interface IntentionBatch {
+  /** Active choice to clarify after the kernel rejects an attempted selection during repair. */
+  readonly clarifyChoiceId?: InteractionAnswer["interactionId"];
+  /** Current-message quote explicitly requesting another delivery of the active choice. */
+  readonly repeatChoiceRequest?: string;
   /** Structured answer to the active interaction, when clearly present. */
   readonly answerToInteraction?: InteractionAnswer;
   /** Zero or more independent objectives expressed in the current turn. */

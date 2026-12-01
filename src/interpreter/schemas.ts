@@ -188,6 +188,10 @@ export function createIntentionBatchSchema(
     : z.discriminatedUnion("resolution", [resolvedSchema, intentionSchema.options[1], intentionSchema.options[2]]);
   const optionIds = interaction?.kind === "choice" ? interaction.options?.map(option => option.id) ?? [] : [];
   const boundedBatchSchema = rawBatchSchema.extend({
+    ...(optionIds.length === 0 ? {} : { repeatChoiceRequest: z.string().trim().min(1).nullish().describe(
+      "Only for an explicit request to resend the displayed menu or buttons, quote the exact current words asking to show them again. " +
+      "Omit for acknowledgements, confusion, questions about what the options mean, or selecting an option. Repeating the menu is not a selection or a new search."
+    ) }),
     intentions: mode === "conversational"
       ? resolvedSchema === undefined ? z.array(unresolvedSchema).max(0) : z.array(resolvedSchema)
       : z.array(selectedIntentionSchema),
@@ -221,6 +225,7 @@ export function createIntentionBatchSchema(
         };
       }
       const batch: IntentionBatch = {
+        ...(typeof parsed.data.repeatChoiceRequest === "string" ? { repeatChoiceRequest: parsed.data.repeatChoiceRequest } : {}),
         ...(parsed.data.answerToInteraction == null
           ? {}
           : { answerToInteraction: toInteractionAnswer(parsed.data.answerToInteraction) }),
