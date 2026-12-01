@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -77,7 +78,7 @@ async function fixture(options: FixtureOptions) {
     else if (request.task === "capability-selection.choice-review") value = { meaning: "operation_request", operationCapabilityIds: [owner], rationale: "The owner operation is shortlisted; detailed interpretation and answer review must evaluate its proposed option." };
     else if ((request.input as { proposedOption?: unknown }).proposedOption !== undefined) {
       value = options.numeric?.reject
-        ? { decision: "not_selection", rationale: "The current words do not commit to an option." }
+        ? { violations: [reviewViolation("decision", message, "The numeric reference does not authorize the proposed option.")], decision: "not_selection", rationale: "The current words do not commit to an option." }
         : { decision: "selected", optionId: selectedOptionId, rationale: "The exact offered option is selected." };
     }
     else if (request.task === "interaction-answer.review" || request.task === "capability-selection.interaction-review") {
@@ -87,7 +88,7 @@ async function fixture(options: FixtureOptions) {
       const proposed = requests.some(({ task }) => task === "turn.interpret.repair") ? options.repaired ?? options.initial : options.initial;
       value = { verdict: (request.task === "interaction-answer.review" && options.numeric?.reject) ||
         (independentReview && (proposed === "extra" || proposed === "owner_extra_hours")) ? "unsupported" : "supported",
-        rationale: "The option and hours are explicit; a separate parent payment decision is not requested." };
+        violations: (independentReview && (proposed === "extra" || proposed === "owner_extra_hours")) || (request.task === "interaction-answer.review" && options.numeric?.reject) ? [reviewViolation("verdict", message, "The extra operation lacks an independent request.")] : [], rationale: "The option and hours are explicit; a separate parent payment decision is not requested." };
     } else if (request.task.startsWith("response.compose")) {
       const input = request.input as ResponseBrief & { brief?: ResponseBrief };
       const brief = input.brief ?? input;

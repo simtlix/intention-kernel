@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { agentId, capabilityId, interactionId, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
 import { compileAgentDefinition } from "../../src/compiler/compileAgentDefinition.js";
@@ -61,8 +62,8 @@ describe("progression member current-message consent", () => {
           : invalidReview && input.reviewKind === "progression_member_operation" ? { verdict: "unclear", rationale: "Missing contract verdict" }
           : input.proposedOption !== undefined ? (supported
             ? { decision: "selected", optionId: "product.details", rationale: "The current member is explicitly selected." }
-            : { decision: "not_selection", rationale: "Dale only acknowledges information already delivered." })
-          : { verdict: input.reviewKind === "choice_intention_independence" && extraUnsupported ? "unsupported"
+            : { violations: [reviewViolation("decision", message, "The acknowledgement does not select a member.")], decision: "not_selection", rationale: "Dale only acknowledges information already delivered." })
+          : { violations: (input.reviewKind === "choice_intention_independence" && extraUnsupported) || (input.reviewKind === "progression_member_operation" && !supported) ? [reviewViolation("verdict", message, "No independent evidence authorizes this operation.")] : [], verdict: input.reviewKind === "choice_intention_independence" && extraUnsupported ? "unsupported"
             : input.reviewKind === "progression_member_operation" ? (supported ? "supported" : "unsupported") : "supported",
             rationale: supported ? "The current message explicitly requests the operation." : "Dale acknowledges information already delivered; no option or repeated information request is chosen." };
       return Promise.resolve({ value: value as T, provider: "scripted", model: "test", durationMs: 1 });

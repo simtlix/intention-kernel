@@ -4,6 +4,8 @@ All notable changes are documented here. The project follows Semantic Versioning
 
 ## Unreleased
 
+- Validate reviewer rejections against literal input evidence, preserve independent operations during lifecycle repair, and allow negative or ambiguous omission checks without a fabricated violation. The optional gateway rejection observer receives decision codes and validated targets without raw model or conversation payloads.
+
 - Keep pending choices available for later selection. Publish a menu when it changes or the user explicitly requests it again, and use historical labels for clarifications.
 
 ## 0.11.6

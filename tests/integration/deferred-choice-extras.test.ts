@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { agentId, capabilityId, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
 import { compileAgentDefinition } from "../../src/compiler/compileAgentDefinition.js";
@@ -38,7 +39,7 @@ async function runCase(options: { message: string; supported: boolean; noAnswer?
     if (request.task === "capability.select") value = { mode: options.lifecycle ? "selected_with_control" : "selected", capabilityIds: [owner, extra], rationale: "Current choice and possible additional request", evidence };
     else if (request.task === "capability-selection.choice-review") value = { meaning: "operation_request", operationCapabilityIds: [owner, ...(options.supported ? [extra] : [])], rationale: "Current request can include the active choice and another operation." };
     // Captured failure: the preliminary mixed vote removes an explicitly requested same-journey operation.
-    else if (request.task === "capability-selection.interaction-review") value = { verdict: "unsupported", rationale: "Credit is merely the next stage of the same journey." };
+    else if (request.task === "capability-selection.interaction-review") value = { violations: [reviewViolation("verdict", options.message, "The proposal infers a next step.")], verdict: "unsupported", rationale: "Credit is merely the next stage of the same journey." };
     else if (request.task === "capability.select.repair") value = { mode: "selected", capabilityIds: [owner], rationale: "Only owner survived preliminary review", evidence };
     else if (request.task === "turn.interpret") value = { intentions: input.selection?.capabilityIds.includes(extra) ? intentions : [operation(owner)], contradictions: [], ...(options.noAnswer ? {} : { answerToInteraction: answer }), ...(options.lifecycle ? { lifecycleActions } : {}) };
     else if (request.task === "turn.interpret.repair") value = { intentions: options.stubborn ? intentions : options.omitOwner ? [] : [operation(owner)], contradictions: [], ...(options.noAnswer ? {} : { answerToInteraction: answer }), ...(options.lifecycle ? { lifecycleActions } : {}) };
@@ -47,7 +48,7 @@ async function runCase(options: { message: string; supported: boolean; noAnswer?
     else if (input.reviewKind === "omitted_choice_answer") value = { verdict: "unsupported", optionId: null, rationale: "The user has not selected an option." };
     else if (input.reviewKind === "choice_intention_independence") {
       if (options.reviewError) throw new Error("synthetic-review-unavailable");
-      value = options.malformed ? { verdict: "broken" } : { verdict: options.supported ? "supported" : "unsupported", rationale: options.supported ? "The current message explicitly asks to see credit lines." : "The additional operation is inferred from older work, not requested now." };
+      value = options.malformed ? { verdict: "broken" } : { violations: !options.supported ? [reviewViolation("verdict", options.message, "The extra operation is unsupported by the current turn.")] : [], verdict: options.supported ? "supported" : "unsupported", rationale: options.supported ? "The current message explicitly asks to see credit lines." : "The additional operation is inferred from older work, not requested now." };
     }
     else value = { verdict: "supported", rationale: "Explicit lifecycle control." };
     return Promise.resolve({ value: value as T, provider: "scripted", model: "test", durationMs: 0 });

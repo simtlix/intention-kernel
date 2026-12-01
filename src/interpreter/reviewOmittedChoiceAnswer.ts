@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 import type { IntentionBatch } from "../contracts/intention.js";
@@ -31,12 +32,14 @@ export async function reviewOmittedChoiceAnswer(options: {
   }, jsonSchema: () => z.toJSONSchema(raw) });
   const context = projectModelContext(snapshot);
   const model = snapshot.agent.modelPolicy["interaction-answer.review"] ?? snapshot.agent.modelPolicy["turn.interpret.repair"] ?? snapshot.agent.modelPolicy["turn.interpret"];
-  const response = await options.gateway.invoke({ task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt("kernel.review-omitted-choice-answer.system"),
+  const validated = await invokeValidatedReview(options.gateway, { task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt("kernel.review-omitted-choice-answer.system"),
     input: { reviewKind: "omitted_choice_answer", context, intentions: redactModelValue(batch.intentions, modelRedactionsFor(snapshot)),
       currentChoice: { id: interaction.id, goal: interaction.goal, options: context.interaction?.options?.map((option, index) => ({ position: index + 1, ...option })) ?? [] },
     }, outputSchema: schema, capabilities: [], signal: options.signal,
+  }, {
+    describe: "Use target omittedAnswer when the reviewer finds a choice that the proposal omitted (verdict supported). For unsupported, return no violations; the rationale explains why no choice was omitted.",
+    targets: review => review.verdict === "supported" ? ["omittedAnswer"] : [],
   });
-  const validated = await schema.validate(response.value);
   if (!validated.ok) {
     return [{ message: "Omitted choice-answer review returned invalid or unpublished option evidence.", path: ["answerToInteraction"] }];
   }

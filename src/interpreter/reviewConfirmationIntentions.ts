@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 
@@ -39,7 +40,7 @@ export async function reviewConfirmationIntentions(options: {
     options.snapshot.agent.modelPolicy["turn.interpret.repair"] ??
     options.snapshot.agent.modelPolicy["turn.interpret"];
   const redactions = modelRedactionsFor(options.snapshot);
-  const result = await options.gateway.invoke({
+  const validation = await invokeValidatedReview(options.gateway, {
     task: "interaction-answer.review",
     ...(model === undefined ? {} : { model }),
     ...kernelPrompt("kernel.review-confirmation-intentions.review-system-prompt"),
@@ -55,7 +56,6 @@ export async function reviewConfirmationIntentions(options: {
       .map((capability) => ({ ...capability, detail: "contract" as const })),
     signal: options.signal,
   });
-  const validation = await reviewSchema.validate(result.value);
   if (!validation.ok) return [{
     message: "Confirmation intention-independence review output was invalid.",
     path: ["intentions"],

@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
@@ -379,7 +380,7 @@ describe("canonical model context", () => {
     };
     const gateway = new ScriptedGateway(invalid, {
       verdict: "unsupported",
-      rationale: "The user asks only for product information and does not request progression.",
+      violations: [reviewViolation("verdict", "Show me more information", "The request is for information alone.")], rationale: "The user asks only for product information and does not request progression.",
     }, repaired);
     const snapshot = buildContextSnapshot({
       checkpoint: checkpoint({ interaction }),
@@ -1538,7 +1539,7 @@ describe("turn interpretation", () => {
     };
     const gateway = new ScriptedGateway(
       unsupported,
-      { decision: "not_selection", rationale: "The whole sentence asks to quote a vehicle and never commits to financing." },
+      { violations: [reviewViolation("decision", text, "The affirmative introduces a separate quotation request.")], decision: "not_selection", rationale: "The whole sentence asks to quote a vehicle and never commits to financing." },
       { intentions: [quoteIntention], contradictions: [] },
       { verdict: "supported", rationale: "The current words explicitly request the quotation while leaving payment unanswered." },
     );

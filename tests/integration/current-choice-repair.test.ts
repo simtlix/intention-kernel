@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { agentId, capabilityId, createKernel, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
 import { compileAgentDefinition } from "../../src/compiler/compileAgentDefinition.js";
@@ -46,7 +47,7 @@ describe("current choice ordinal review and bounded abstention", () => {
     const wrong = { ...setup.batch, answerToInteraction: { ...setup.batch.answerToInteraction, value: "term-12" } };
     const review = { decision: "selected", optionId: "term-18", rationale: "The user selects current position two." };
     const repaired = repair === "corrected" ? setup.batch : repair === "dropped" ? { intentions: [], contradictions: [] } : wrong;
-    const gateway = new Gateway([wrong, review, repaired, ...(repair === "dropped" ? [] : [review])]);
+    const gateway = new Gateway([wrong, { ...review, violations: [reviewViolation("decision", "the second", "The proposed option is the first displayed option.")] }, repaired, ...(repair === "dropped" ? [] : [review])]);
     const result = interpretTurn({ ...setup, gateway, signal: AbortSignal.timeout(1_000) });
     if (repair === "corrected") {
       expect((await result).answerToInteraction?.value).toEqual({ term: 18 });
@@ -89,7 +90,7 @@ describe("current choice ordinal review and bounded abstention", () => {
     const contradictions = reportContradiction
       ? [{ description: "The requested term conflicts with the proposed option.", evidence: ["2 y 15.000.000"] }]
       : [];
-    const gateway = new Gateway([setup.batch, { decision: "ambiguous", optionIds: ["term-12", "term-18"], rationale: "The proposed selection is ambiguous." }, { intentions: [], contradictions, answerToInteraction: null }]);
+    const gateway = new Gateway([setup.batch, { violations: [reviewViolation("decision", setup.snapshot.currentMessage.content, "The words do not distinguish the proposed term.")], decision: "ambiguous", optionIds: ["term-12", "term-18"], rationale: "The proposed selection is ambiguous." }, { intentions: [], contradictions, answerToInteraction: null }]);
     const result = await interpretTurn({ ...setup, gateway, signal: AbortSignal.timeout(1_000) });
     expect(result.intentions).toEqual([]);
     expect(result.answerToInteraction).toBeUndefined();
@@ -105,7 +106,7 @@ describe("current choice ordinal review and bounded abstention", () => {
       alternatives: ["12 installments", "18 installments"],
     };
     const gateway = new Gateway([setup.batch,
-      { decision: "not_selection", rationale: "The current wording does not identify one option." },
+      { violations: [reviewViolation("decision", setup.snapshot.currentMessage.content, "The wording does not commit to the proposed option.")], decision: "not_selection", rationale: "The current wording does not identify one option." },
       { intentions: [ambiguous], contradictions: [], answerToInteraction: null },
     ]);
     const result = await interpretTurn({ ...setup, gateway, signal: AbortSignal.timeout(1_000) });
@@ -124,7 +125,7 @@ describe("current choice ordinal review and bounded abstention", () => {
     const gateway = new Gateway([
       { ...setup.selection, evidence: [{ text: "2 y 15.000.000", meaning: "Current term and amount", messageIndex: 1 }] },
       setup.batch,
-      { decision: "not_selection", rationale: "The wording does not safely commit to the proposed term." },
+      { violations: [reviewViolation("decision", setup.snapshot.currentMessage.content, "The wording does not commit to the proposed option.")], decision: "not_selection", rationale: "The wording does not safely commit to the proposed term." },
       { intentions: [], contradictions: reportContradiction
         ? [{ description: "The current wording does not establish the proposed term.", evidence: ["2 y 15.000.000"] }]
         : [] },
@@ -161,7 +162,7 @@ describe("current choice ordinal review and bounded abstention", () => {
     const empty = { intentions: [], contradictions: [] };
     const batch = mode === "independent-operation" ? { ...setup.batch, intentions: [setup.intention, { ...setup.intention, proposedCapability: otherId, objective: "Show details" }] } : setup.batch;
     const gateway = new Gateway(mode === "initial-empty" ? [empty, empty] : [batch,
-      mode === "invalid-review" ? { invalid: true } : { decision: "not_selection", rationale: "Choice not supported; keep the separately requested details." }, empty]);
+      mode === "invalid-review" ? { invalid: true } : { violations: [reviewViolation("decision", setup.snapshot.currentMessage.content, "The wording does not commit to the proposed option.")], decision: "not_selection", rationale: "Choice not supported; keep the separately requested details." }, empty]);
     await expect(interpretTurn({ ...setup, gateway, signal: AbortSignal.timeout(1_000),
       selection: { ...setup.selection, capabilityIds: mode === "independent-operation" ? [activeId, otherId] : [activeId] },
     })).rejects.toMatchObject({ code: "MODEL_OUTPUT_INVALID" });

@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { agentId, capabilityId, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
 import { compileAgentDefinition } from "../../src/compiler/compileAgentDefinition.js";
@@ -38,7 +39,7 @@ describe("omitted answers to an ordinary owned choice", () => {
       const value = request.task === "turn.interpret" ? { intentions, contradictions: [] }
         : request.task === "turn.interpret.repair" ? { intentions, contradictions: [], ...(!invalid ? { answerToInteraction: { interactionId: "include-product", value: optionId, evidence: message } } : {}) }
           : (request.input as { reviewKind?: string }).reviewKind === "omitted_choice_answer"
-            ? { verdict: optionId === null ? "unsupported" : "supported", optionId, rationale: optionId === null ? "The current message refines the search or remains undecided; it does not select an option." : "The current message directly answers the exact active choice or requests its offered navigation control." }
+            ? { verdict: optionId === null ? "unsupported" : "supported", optionId, violations: optionId !== null ? [reviewViolation("omittedAnswer", message, "The current words select a displayed option that was omitted.")] : [], rationale: optionId === null ? "The current message refines the search or remains undecided; it does not select an option." : "The current message directly answers the exact active choice or requests its offered navigation control." }
             : { decision: "selected", optionId, rationale: "Exact current option is supported by the complete message." };
       return Promise.resolve({ value: value as T, provider: "scripted", model: "test", durationMs: 1 });
     } };

@@ -122,3 +122,9 @@ This example pins the bundled defaults. A host can replace their templates with 
 The kernel renders the selected template into `ModelRequest.system`. The gateway should send that field to its provider and retain `ModelRequest.prompt` as contract metadata. Use `renderModelPrompt` when validating a template outside execution: values are inserted once, undeclared variables are rejected, and templates, values, and rendered output are bounded to 1 MiB of UTF-8.
 
 An invalid or missing pinned revision aborts the invocation instead of silently falling back to different instructions. Without a resolver, the kernel uses the bundled defaults.
+
+## Rejection diagnostics
+
+A gateway can implement the optional `observeRejection(stage, rejection)` callback. It receives a rule code, a validated decision target for semantic rejections, and a model event ID when available. An observer failure does not interrupt the turn. Raw messages, provider samples, and cited excerpts stay outside the callback.
+
+Review schemas describe which decisions need a literal excerpt from the evaluated input. A reviewer that identifies an omitted choice or continuation must cite it. When the user did not select a choice or request continuation, the reviewer can return an empty `violations` array and explain the decision in its rationale.

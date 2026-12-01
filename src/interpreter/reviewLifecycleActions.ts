@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 
@@ -94,11 +95,10 @@ export async function reviewLifecycleSelection(
     capabilities: [],
     signal: options.signal,
   };
-  const result = await options.gateway.invoke(request);
-  const validation = await lifecycleSelectionReviewSchema.validate(result.value);
+  const validation = await invokeValidatedReview(options.gateway, request);
   if (!validation.ok) {
     return validation.issues.map((issue) => ({
-      message: `Lifecycle selection review output was invalid: ${issue.message}`,
+      message: `Lifecycle selection review output was invalid: ${issue.message}. Re-evaluate lifecycle mode separately. Preserve any independently supported operation when repairing the mode.`,
       path: ["mode"],
     }));
   }
@@ -106,8 +106,8 @@ export async function reviewLifecycleSelection(
     ? []
     : [{
         message: exposesControl
-          ? `Lifecycle control was not explicitly supported by the user: ${validation.value.rationale}. Select ordinary capability operations instead.`
-          : `The selection omitted lifecycle control even though the active objective may have been explicitly declined: ${validation.value.rationale}. Re-evaluate control mode.`,
+          ? `Lifecycle control was not explicitly supported by the user: ${validation.value.rationale}. Remove unsupported control and retain independently supported capability operations.`
+          : `The selection omitted lifecycle control even though the active objective may have been explicitly declined: ${validation.value.rationale}. Re-evaluate control mode and retain independently supported capability operations.`,
         path: ["mode"],
       }];
 }
@@ -139,8 +139,10 @@ export async function reviewLifecycleActions(
     capabilities: [],
     signal: options.signal,
   };
-  const result = await options.gateway.invoke(request);
-  const validation = await outputSchema.validate(result.value);
+  const validation = await invokeValidatedReview(options.gateway, request, {
+    describe: "For every unsupported action use target reviews.N, where N is that actionIndex.",
+    targets: review => review.reviews.filter(action => action.verdict === "unsupported").map(action => `reviews.${String(action.actionIndex)}`),
+  });
   if (!validation.ok) {
     return validation.issues.map((issue) => ({
       message: `Lifecycle review output was invalid: ${issue.message}`,

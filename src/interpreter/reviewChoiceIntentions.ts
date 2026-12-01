@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -52,13 +53,12 @@ export async function reviewChoiceIntentions(options: {
   if (additionalIntentions.length === 0) return [];
   const model = snapshot.agent.modelPolicy["interaction-answer.review"] ?? snapshot.agent.modelPolicy["turn.interpret.repair"] ?? snapshot.agent.modelPolicy["turn.interpret"];
   const redactions = modelRedactionsFor(snapshot);
-  const response = await options.gateway.invoke({ task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt(unanswered ? "kernel.review-choice-intentions.unanswered-system" : "kernel.review-choice-intentions.system"),
+  const validation = await invokeValidatedReview(options.gateway, { task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt(unanswered ? "kernel.review-choice-intentions.unanswered-system" : "kernel.review-choice-intentions.system"),
     input: { reviewKind: "choice_intention_independence", context: projectModelContext(snapshot),
       ...(unanswered ? { answerStatus: "unanswered" } : { proposedAnswer: redactModelValue(answer, redactions), choiceOwner: owner }),
       additionalIntentions: redactModelValue(additionalIntentions, redactions) },
     outputSchema: schema, capabilities: snapshot.capabilities.filter((capability) => batch.intentions.some((intention) => intention.proposedCapability === capability.id)).map((capability) => ({ ...capability, detail: "contract" as const })), signal: options.signal,
   });
-  const validation = await schema.validate(response.value);
   if (!validation.ok) return [{ message: "Choice intention-independence review returned invalid evidence.", path: ["intentions"] }];
   if (validation.value.verdict === "supported") return [];
   if (unanswered) return [{ code: "UNSUPPORTED_UNANSWERED_CHOICE_EXTRAS", message: `Additional operations lack independent current-message evidence: ${validation.value.rationale}. Remove only unsupported additional intentions. Preserve independently requested work, any supported lifecycle actions and the unanswered active choice. Do not invent an answer, a replacement owner operation or a continuation. If nothing was requested, empty intentions and no answer are valid.`, path: ["intentions"] }];

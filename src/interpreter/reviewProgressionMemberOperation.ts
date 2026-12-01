@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 import type { IntentionBatch } from "../contracts/intention.js";
@@ -31,12 +32,11 @@ export async function reviewProgressionMemberOperation(options: {
     members.some(member => member.targetCapabilityId === intention.proposedCapability));
   if (proposedMemberIntentions.length === 0) return [];
   const model = snapshot.agent.modelPolicy["interaction-answer.review"] ?? snapshot.agent.modelPolicy["turn.interpret.repair"] ?? snapshot.agent.modelPolicy["turn.interpret"];
-  const response = await options.gateway.invoke({ task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt("kernel.review-progression-member-operation.system"),
+  const validation = await invokeValidatedReview(options.gateway, { task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt("kernel.review-progression-member-operation.system"),
     input: { reviewKind: "progression_member_operation", context: projectModelContext(snapshot), proposedMemberIntentions, intentions: batch.intentions },
     outputSchema: schema, capabilities: snapshot.capabilities.filter(capability => proposedMemberIntentions.some(intention => intention.proposedCapability === capability.id))
       .map(capability => ({ ...capability, detail: "contract" as const })), signal: options.signal,
   });
-  const validation = await schema.validate(response.value);
   if (!validation.ok) return [{ message: "Progression-member operation review returned invalid evidence.", path: ["intentions"] }];
   return validation.value.verdict === "supported" ? [] : [{
     code: "UNSUPPORTED_PROGRESSION_MEMBER_OPERATION",

@@ -1,3 +1,4 @@
+import { observeInvalidSample } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { ModelGatewayError } from "../contracts/errors.js";
 import type { ModelCapabilitySummary, ModelGateway, ModelRequest } from "../contracts/model.js";
@@ -62,6 +63,8 @@ export async function selectCapabilities(
   const initialIssues = initialReview.issues;
   if (initialSelection !== undefined && initialIssues.length === 0) return { ...initialSelection, ...(initialReview.reviewedChoice === undefined ? {} : { reviewedChoice: initialReview.reviewedChoice }) };
 
+  observeInvalidSample(options.gateway, initialRequest.task,
+    initialValidation.ok ? "CAPABILITY_SELECTION_SEMANTICS" : "CAPABILITY_SELECTION_SCHEMA", initialIssues);
   const repairModel = options.snapshot.agent.modelPolicy["capability.select.repair"] ?? model;
   const repairRequest: ModelRequest<CapabilitySelection> = {
     ...initialRequest,
@@ -89,6 +92,8 @@ export async function selectCapabilities(
     : { issues: repairedValidation.issues };
   const repairedIssues = repairedReview.issues;
   if (repairedSelection !== undefined && repairedIssues.length === 0) return { ...repairedSelection, ...(repairedReview.reviewedChoice === undefined ? {} : { reviewedChoice: repairedReview.reviewedChoice }) };
+  observeInvalidSample(options.gateway, repairRequest.task,
+    repairedValidation.ok ? "CAPABILITY_SELECTION_SEMANTICS" : "CAPABILITY_SELECTION_SCHEMA", repairedIssues);
   if (
     unboundScalarSelection(options.snapshot) ||
     (repairedSelection !== undefined && (

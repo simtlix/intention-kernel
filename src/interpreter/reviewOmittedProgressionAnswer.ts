@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 import type { IntentionBatch } from "../contracts/intention.js";
@@ -35,7 +36,7 @@ export async function reviewOmittedProgressionAnswer(options: {
   if (continuation === undefined) return [];
   const model = snapshot.agent.modelPolicy["interaction-answer.review"] ??
     snapshot.agent.modelPolicy["turn.interpret.repair"] ?? snapshot.agent.modelPolicy["turn.interpret"];
-  const result = await options.gateway.invoke({
+  const validation = await invokeValidatedReview(options.gateway, {
     task: "interaction-answer.review", ...(model === undefined ? {} : { model }), ...kernelPrompt("kernel.review-omitted-progression-answer.system"),
     input: { reviewKind: "omitted_progression_answer", context: projectModelContext(snapshot),
       proposedIntentions: batch.intentions.map((intention) => ({ capabilityId: intention.proposedCapability, evidence: intention.evidence })),
@@ -45,8 +46,12 @@ export async function reviewOmittedProgressionAnswer(options: {
     capabilities: snapshot.capabilities.filter((capability) => batch.intentions.some((intention) => intention.proposedCapability === capability.id))
       .map((capability) => ({ ...capability, detail: "contract" as const })),
     signal: options.signal,
+  }, {
+    describe: "For requested, give a violation targeting omittedAnswer with evidence of the omitted continuation. For not_requested or ambiguous, return an empty violations array and explain the decision in the rationale.",
+    targets: review => review.continuation === "requested" ? ["omittedAnswer"] : [],
+    // Older prompt snapshots may also justify a negative verdict with a literal excerpt.
+    optionalTargets: review => review.continuation === "requested" ? [] : ["continuation"],
   });
-  const validation = await reviewSchema.validate(result.value);
   if (!validation.ok) return [{ message: "Omitted progression-answer review output was invalid.", path: ["answerToInteraction"] }];
   if (validation.value.continuation !== "requested") return [];
   if (validation.value.evidence.trim().length === 0 || !snapshot.currentMessage.content.includes(validation.value.evidence)) {

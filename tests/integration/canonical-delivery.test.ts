@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import {
   buildResponseBrief, buildResponseDelivery, capabilityId, composeResponse,
@@ -59,7 +60,7 @@ describe("canonical delivery authority", () => {
     const message = "Ya tengo los datos de contacto necesarios.";
     const pending = { ...choice, kind, goal: "¿En qué provincia vivís?" };
     const source = input([{ message, canonical: canonical(message, "proof-0") }], pending);
-    const rejected = { ...supported, verdict: "unsupported", continuityVerdict: "violated", unsupportedClaims: ["The pending question is missing."] };
+    const rejected = { ...supported, verdict: "unsupported", continuityVerdict: "violated", violations: [reviewViolation("unsupportedClaims.0", message, "The response announces a result without asking the pending question."), reviewViolation("continuityVerdict", pending.goal, "The pending question is absent from the response.")], unsupportedClaims: ["The pending question is missing."] };
     const gateway = new Gateway([draft(message, ["proof-0"]), rejected, draft(message, ["proof-0"]), rejected]);
     const response = await compose(source, gateway);
     expect(response).toMatchObject({ source: "canonical", grounded: true,
@@ -185,7 +186,7 @@ describe("canonical delivery authority", () => {
 
   it("falls back to the pending question after contextual claims remain unsupported", async () => {
     const source = input([], { ...choice, responseMode: "contextual" as const });
-    const rejected = { ...supported, verdict: "unsupported", unsupportedClaims: ["No completed result supports registration."] };
+    const rejected = { ...supported, verdict: "unsupported", violations: [reviewViolation("unsupportedClaims.0", "Your request was registered.", "Registration was never performed.")], unsupportedClaims: ["No completed result supports registration."] };
     const gateway = new Gateway([draft(`Your request was registered. ${question}`), rejected,
       draft(`Your request was registered. ${question}`), rejected]);
     const response = await compose(source, gateway);
@@ -218,7 +219,7 @@ describe("canonical delivery authority", () => {
 
   it("does not fall back to a partial result after mixed work cannot be composed", async () => {
     const source = input([{ message: amount, canonical: canonical(amount, "proof-0", true) }, { message: "The office opens at 9 AM." }]);
-    const rejected = { ...supported, verdict: "unsupported", unsupportedClaims: ["Missing completed result"] };
+    const rejected = { ...supported, verdict: "unsupported", violations: [reviewViolation("unsupportedClaims.0", "Done.", "The draft omits the completed operation.")], unsupportedClaims: ["Missing completed result"] };
     const gateway = new Gateway([draft("Done."), rejected, draft("Done."), rejected]);
     await expect(compose(source, gateway)).rejects.toMatchObject({ code: "UNGROUNDED_RESPONSE" });
     expect(gateway.requests).toHaveLength(4);

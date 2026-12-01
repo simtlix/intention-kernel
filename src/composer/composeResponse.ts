@@ -1,3 +1,4 @@
+import { invokeValidatedReview, observeInvalidSample, observeRejection, type ReviewViolation } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { ModelGatewayError } from "../contracts/errors.js";
 import type { ModelGateway, ModelRequest } from "../contracts/model.js";
@@ -13,6 +14,10 @@ type ResponseModels = Readonly<{
   review?: string;
   reviewRepair?: string;
 }>;
+
+function groundingIssues(gateway: ModelGateway, stage: string, draft: ResponseDraft, brief: ResponseBrief) {
+  return verifyGrounding(draft, brief, rule => { observeRejection(gateway, stage, { rule }); });
+}
 
 /** Deliver fully represented canonical results/input, or compose and review other work with one bounded repair. */
 export async function composeResponse(options: {
@@ -31,7 +36,7 @@ export async function composeResponse(options: {
     const completed = options.delivery?.completedResponses ?? required;
     const message = joinCanonicalMessages([...completed.map((response) => response.message), options.protectedCanonicalMessage]);
     const claims = completed.flatMap((response) => response.claims);
-    if (verifyGrounding({ message, claims }, deliveryBrief(options.brief, delivery)).length > 0) {
+    if (groundingIssues(options.gateway, "response.canonical", { message, claims }, deliveryBrief(options.brief, delivery)).length > 0) {
       throw new ModelGatewayError({ code: "UNGROUNDED_RESPONSE", message: "Required delivery content failed citation validation.", retryable: false });
     }
     return deepFreeze(structuredClone({
@@ -51,7 +56,7 @@ export async function composeResponse(options: {
     delivery.interaction !== undefined && delivery.interaction.mode !== "optional" &&
     delivery.interaction.goal !== options.brief.interaction?.goal;
   if (requiredInvitationRedacted || JSON.stringify(delivery.requiredResponses) !== JSON.stringify(options.brief.requiredResponses)) {
-    const fallback = verifiedCanonicalFallback(options.brief, delivery);
+    const fallback = verifiedCanonicalFallback(options.gateway, options.brief, delivery);
     if (fallback !== undefined) return fallback;
     throw new ModelGatewayError({ code: "UNGROUNDED_RESPONSE", message: "Required delivery content failed citation validation.", retryable: false });
   }
@@ -73,7 +78,7 @@ export async function composeResponse(options: {
   // successfully prepared next step. Its server-authored explanation is enough.
   if (options.brief.issues.length > 0 && options.brief.completed.length === 0 &&
     delivery.interaction === undefined && hasRequiredResults && !hasSeparateDecision) {
-    const fallback = verifiedCanonicalFallback(options.brief, delivery);
+    const fallback = verifiedCanonicalFallback(options.gateway, options.brief, delivery);
     if (fallback !== undefined) return fallback;
   }
   // Models cannot add outcomes or decisions to a response that the server already
@@ -82,7 +87,7 @@ export async function composeResponse(options: {
   if (options.brief.issues.length === 0 && !hasSeparateDecision &&
     delivery.interaction?.responseMode !== "contextual" &&
     ((hasRequiredResults && canDeliverCompleted) || collectingOnly)) {
-    const fallback = verifiedCanonicalFallback(options.brief, delivery);
+    const fallback = verifiedCanonicalFallback(options.gateway, options.brief, delivery);
     if (fallback !== undefined) return fallback;
     throw new ModelGatewayError({ code: "UNGROUNDED_RESPONSE", message: "Canonical delivery content failed validation.", retryable: false });
   }
@@ -91,7 +96,7 @@ export async function composeResponse(options: {
   } catch (error) {
     if (isStructuralModelFailure(error) || (error instanceof ModelGatewayError &&
       ["MODEL_OUTPUT_TRUNCATED", "MODEL_PROVIDER_FAILURE"].includes(error.code))) {
-      const fallback = verifiedCanonicalFallback(options.brief, delivery);
+      const fallback = verifiedCanonicalFallback(options.gateway, options.brief, delivery);
       if (fallback !== undefined) return fallback;
     }
     throw error;
@@ -114,7 +119,7 @@ async function composeGroundedResponse(options: {
     capabilities: [],
     signal: options.signal,
   });
-  let { review, staticIssues, semanticIssues } = await assessGrounding(options, draft);
+  let { review, staticIssues, semanticIssues } = await assessGrounding(options, draft, "response.compose");
   if (staticIssues.length === 0 && review.verdict === "supported") {
     return completeResponse(draft, options.delivery ?? options.brief, draft.claims);
   }
@@ -132,12 +137,12 @@ async function composeGroundedResponse(options: {
     capabilities: [],
     signal: options.signal,
   });
-  ({ review, staticIssues, semanticIssues } = await assessGrounding(options, draft));
+  ({ review, staticIssues, semanticIssues } = await assessGrounding(options, draft, "response.compose.repair"));
   if (staticIssues.length === 0 && review.verdict === "supported") {
     return completeResponse(draft, options.delivery ?? options.brief, draft.claims);
   }
 
-  const fallback = verifiedCanonicalFallback(options.brief, options.delivery ?? options.brief);
+  const fallback = verifiedCanonicalFallback(options.gateway, options.brief, options.delivery ?? options.brief);
   if (fallback !== undefined) return fallback;
 
   throw new ModelGatewayError({
@@ -152,16 +157,22 @@ function deliveryBrief(brief: ResponseBrief, delivery: ResponseDelivery): Respon
   return { ...brief, ...delivery, evidence: [...brief.evidence, ...delivery.evidence] };
 }
 
-function verifiedCanonicalFallback(brief: ResponseBrief, delivery: ResponseDelivery): TurnResponse | undefined {
+function verifiedCanonicalFallback(gateway: ModelGateway, brief: ResponseBrief, delivery: ResponseDelivery): TurnResponse | undefined {
   const fallback = delivery.canonicalFallback;
   const hasRequiredResults = (delivery.requiredResponses?.length ?? 0) > 0;
   if (hasRequiredResults && delivery.completedResponses !== undefined &&
-    delivery.completedResponses.length - (delivery.pendingResponseCount ?? 0) < brief.completed.length) return undefined;
+    delivery.completedResponses.length - (delivery.pendingResponseCount ?? 0) < brief.completed.length) {
+    observeRejection(gateway, "response.canonical", { rule: "CANONICAL_RESULTS_INCOMPLETE" });
+    return undefined;
+  }
   const authoritativeBrief = deliveryBrief(brief, delivery);
-  if (fallback === undefined || verifyGrounding(fallback, authoritativeBrief).length > 0 ||
-    requiredInvitationIssues(fallback, authoritativeBrief).length > 0) return undefined;
+  if (fallback === undefined || groundingIssues(gateway, "response.canonical", fallback, authoritativeBrief).length > 0 ||
+    requiredInvitationIssues(gateway, "response.canonical", fallback, authoritativeBrief).length > 0) return undefined;
   if (!hasRequiredResults && brief.completed.length === 0 && delivery.interaction !== undefined &&
-    (fallback.message !== delivery.interaction.goal || fallback.claims.length !== 0)) return undefined;
+    (fallback.message !== delivery.interaction.goal || fallback.claims.length !== 0)) {
+    observeRejection(gateway, "response.canonical", { rule: "CANONICAL_INTERACTION_MISMATCH" });
+    return undefined;
+  }
   return deepFreeze(structuredClone({
     status: "completed",
     grounded: true,
@@ -173,6 +184,11 @@ function verifiedCanonicalFallback(brief: ResponseBrief, delivery: ResponseDeliv
   } satisfies TurnResponse));
 }
 
+function allClaimsApproved(review: GroundingReview, draft: ResponseDraft): boolean {
+  const approved = [...new Set(review.approvedClaimIndexes)].sort((left, right) => left - right);
+  return approved.length === draft.claims.length && approved.every((value, index) => value === index);
+}
+
 async function assessGrounding(
   options: {
     readonly brief: ResponseBrief;
@@ -181,17 +197,15 @@ async function assessGrounding(
     readonly models?: ResponseModels;
   },
   draft: ResponseDraft,
+  stage: string,
 ): Promise<Readonly<{
   review: GroundingReview;
   staticIssues: readonly string[];
   semanticIssues: readonly string[];
 }>> {
-  const staticIssues = [...verifyGrounding(draft, options.brief), ...requiredInvitationIssues(draft, options.brief)];
+  const staticIssues = [...groundingIssues(options.gateway, stage, draft, options.brief), ...requiredInvitationIssues(options.gateway, stage, draft, options.brief)];
   const review = await reviewGrounding(options, draft);
-  const expected = draft.claims.map((_claim, index) => index);
-  const approved = [...new Set(review.approvedClaimIndexes)].sort((left, right) => left - right);
-  const approvalsComplete = approved.length === expected.length &&
-    approved.every((value, index) => value === expected[index]);
+  const approvalsComplete = allClaimsApproved(review, draft);
   const continuityIssues = review.continuityVerdict === "violated"
     ? ["The proposed response violates conversational continuity."]
     : [];
@@ -206,17 +220,18 @@ async function assessGrounding(
   )
     ? { ...review, verdict: "unsupported" as const }
     : review;
-  return { review: normalizedReview, staticIssues, semanticIssues };
+  return { review: normalizedReview, staticIssues, semanticIssues: [...semanticIssues,
+    ...review.violations.map(issue => `${issue.rule}: ${issue.reason} Evidence: ${issue.evidence}`)] };
 }
 
-function requiredInvitationIssues(draft: ResponseDraft, brief: ResponseBrief): readonly string[] {
+function requiredInvitationIssues(gateway: ModelGateway, stage: string, draft: ResponseDraft, brief: ResponseBrief): readonly string[] {
   const interaction = brief.interaction;
   const requiresInvitation = ((brief.requiredResponses?.length ?? 0) > 0 ||
     interaction?.responseMode === "contextual") &&
     interaction !== undefined && interaction.mode !== "optional";
   // Required result delivery must not erase the authoritative next question.
   // Check the registered goal itself, not language-dependent question patterns.
-  return requiresInvitation &&
+  const violatesInvitation = requiresInvitation &&
     (!draft.message.includes(interaction.goal) ||
       draft.message.indexOf(interaction.goal) !== draft.message.lastIndexOf(interaction.goal) ||
       brief.requiredResponses?.some((response) => {
@@ -227,9 +242,11 @@ function requiredInvitationIssues(draft: ResponseDraft, brief: ResponseBrief): r
           ? response.message.length - interaction.goal.length
           : response.message.length;
         return draft.message.indexOf(interaction.goal) < draft.message.indexOf(response.message) + resultLength;
-      }))
-    ? ["Include the exact active interaction goal once after the required results."]
-    : [];
+      }));
+  if (!violatesInvitation) return [];
+  const reason = "Include the exact active interaction goal once after the required results.";
+  observeRejection(gateway, stage, { rule: "REQUIRED_INTERACTION_GOAL" });
+  return [reason];
 }
 
 /** Technical-only fallback that cannot be mistaken for a successful business answer. */
@@ -249,6 +266,7 @@ async function invokeDraft(gateway: ModelGateway, request: ModelRequest<Response
   const result = await gateway.invoke(request);
   const validation = await responseDraftSchema.validate(result.value);
   if (validation.ok) return validation.value;
+  observeInvalidSample(gateway, request.task, "MODEL_OUTPUT_SCHEMA", validation.issues);
   throw new ModelGatewayError({
     code: "MODEL_OUTPUT_INVALID",
     message: "The response model returned invalid structured output.",
@@ -265,7 +283,7 @@ async function reviewGrounding(
     readonly models?: ResponseModels;
   },
   draft: ResponseDraft,
-): Promise<GroundingReview> {
+): Promise<GroundingReview & { violations: ReviewViolation[] }> {
   const input = {
     response: draft,
     brief: options.brief,
@@ -279,8 +297,11 @@ async function reviewGrounding(
     capabilities: [],
     signal: options.signal,
   };
+  let validationIssues;
   try {
-    return await invokeGroundingReview(options.gateway, request);
+    const validation = await invokeGroundingReview(options.gateway, request, draft);
+    if (validation.ok) return validation.value;
+    validationIssues = validation.issues;
   } catch (error) {
     if (!isStructuralModelFailure(error)) throw error;
   }
@@ -290,10 +311,11 @@ async function reviewGrounding(
     task: "response.grounding-review.repair",
     ...(repairModel === undefined ? {} : { model: repairModel }),
     ...kernelPrompt("kernel.response.grounding-review.repair"),
-    input,
+    input: validationIssues === undefined ? input : { ...input, validationIssues },
   };
   try {
-    return await invokeGroundingReview(options.gateway, repairRequest);
+    const validation = await invokeGroundingReview(options.gateway, repairRequest, draft);
+    if (validation.ok) return validation.value;
   } catch (error) {
     if (!isStructuralModelFailure(error)) throw error;
   }
@@ -308,15 +330,19 @@ async function reviewGrounding(
 async function invokeGroundingReview(
   gateway: ModelGateway,
   request: ModelRequest<GroundingReview>,
-): Promise<GroundingReview> {
-  const result = await gateway.invoke(request);
-  const validation = await groundingReviewSchema.validate(result.value);
-  if (validation.ok) return validation.value;
-  throw new ModelGatewayError({
-    code: "MODEL_OUTPUT_INVALID",
-    message: "The grounding reviewer returned invalid structured output.",
-    retryable: false,
-    context: { task: request.task, issues: validation.issues.length },
+  draft: ResponseDraft,
+) {
+  return invokeValidatedReview(gateway, request, {
+    describe: "For each unsupportedClaims entry use target unsupportedClaims.N, N its zero-based index. For each violated continuityVerdict or decisionVerdict use its field name. For a supported verdict missing complete claim approvals use approvedClaimIndexes. For unsupported without another target use verdict.",
+    rejectedClaims: review => review.unsupportedClaims,
+    targets: review => {
+      const targets = review.unsupportedClaims.map((_claim, index) => `unsupportedClaims.${String(index)}`);
+      if (review.continuityVerdict === "violated") targets.push("continuityVerdict");
+      if (review.decisionVerdict === "violated") targets.push("decisionVerdict");
+      if (review.verdict === "supported" && !allClaimsApproved(review, draft)) targets.push("approvedClaimIndexes");
+      if (review.verdict === "unsupported" && targets.length === 0) targets.push("verdict");
+      return targets;
+    },
   });
 }
 

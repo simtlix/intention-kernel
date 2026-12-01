@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 
@@ -89,8 +90,7 @@ export async function reviewInteractionAnswer(options: {
   // A declared transition authorizes only the exit consequence. Its operation
   // still passes the semantic independence review below, including shared spans.
   if (!policyAuthorizedProgression) {
-    const result = await options.gateway.invoke(request);
-    const validation = await reviewSchema.validate(result.value);
+    const validation = await invokeValidatedReview(options.gateway, request);
     if (!validation.ok) {
       return validation.issues.map((issue) => ({
         message: `Interaction-answer review output was invalid: ${issue.message}`,
@@ -108,7 +108,7 @@ export async function reviewInteractionAnswer(options: {
     message: "The continuation answer is semantically supported, but an additional operation reuses its evidence. Preserve answerToInteraction. Remove any intention inferred solely from the continuation or its destination; the kernel schedules the next step. Retain an independently requested operation only with separate exact current-message evidence. A pure continuation is valid with empty intentions even when capability selection predicted an operation.",
     path: ["intentions"],
   }];
-  const independent = await options.gateway.invoke({
+  const independentValidation = await invokeValidatedReview(options.gateway, {
     ...request,
     ...kernelPrompt("kernel.review-interaction-answer.progression-intentions-review-system-prompt"),
     input: { ...reviewInput, reviewKind: "progression_intention_independence" },
@@ -116,7 +116,6 @@ export async function reviewInteractionAnswer(options: {
       options.batch.intentions.some((intention) => intention.proposedCapability === capability.id))
       .map((capability) => ({ ...capability, detail: "contract" as const })),
   });
-  const independentValidation = await reviewSchema.validate(independent.value);
   if (!independentValidation.ok) return [{
     message: "Progression intention-independence review output was invalid.", path: ["intentions"],
   }];

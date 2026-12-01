@@ -1022,6 +1022,17 @@ Synchronous instance-scoped resolver; storage loading belongs to the host.
 </td></tr>
 <tr><td>
 
+[ModelRejection](./intention-kernel.modelrejection.md)
+
+
+</td><td>
+
+An actual runtime decision, delivered only to the host's private diagnostic observer.
+
+
+</td></tr>
+<tr><td>
+
 [ModelRequest](./intention-kernel.modelrequest.md)
 
 

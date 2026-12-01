@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -161,7 +162,7 @@ describe("grounded response composition", () => {
         artifacts: [{ id: "branches:Cordoba", kind: "branch-list", data: [{ id: "branch:Cordoba:1", label: "Cordoba Centro" }] }],
       } };
       const brief = buildResponseBrief(input);
-      const rejectedReview = { ...supportedReview(), verdict: "unsupported", unsupportedClaims: ["Invalid framing"] };
+      const rejectedReview = { ...supportedReview(), verdict: "unsupported", violations: [reviewViolation("unsupportedClaims.0", "Try this.", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["Invalid framing"] };
       const gateway = mode === "protected" ? new ScriptedGateway()
         : mode === "structural-fallback" ? new ScriptedGateway(new ModelGatewayError({ code: "MODEL_JSON_INVALID", message: "Invalid output", retryable: false }))
         : mode === "repair" ? new ScriptedGateway(draft(["Try this.", []]), rejectedReview, draft(["Elegí una sucursal.", []]), supportedReview())
@@ -476,7 +477,7 @@ describe("grounded response composition", () => {
     };
     const gateway = new ScriptedGateway(
       draft(["Hello! I am your product advisor.", []]),
-      { ...supportedReview(), continuityVerdict: "violated" },
+      { ...supportedReview(), continuityVerdict: "violated", violations: [reviewViolation("continuityVerdict", "Hello! I am your product advisor.", "The reply ignores the current conversation state.")] },
       draft(["You're welcome. Let me know what you want to review next.", []]),
       supportedReview(),
     );
@@ -543,7 +544,7 @@ describe("grounded response composition", () => {
     });
     const gateway = new ScriptedGateway(
       draft(["Family One costs 25.000 USD.", ["evidence-1"]]),
-      { ...supportedReview([{ text: "Family One costs 25.000 USD.", evidenceIds: ["evidence-1"] }]), decisionVerdict: "violated" },
+      { ...supportedReview([{ text: "Family One costs 25.000 USD.", evidenceIds: ["evidence-1"] }]), decisionVerdict: "violated", violations: [reviewViolation("decisionVerdict", "Family One costs 25.000 USD.", "The reply ignores the current conversation state.")] },
       draft(["What does 2 refer to?", []]),
       supportedReview(),
     );
@@ -598,7 +599,7 @@ describe("grounded response composition", () => {
     };
     const gateway = new ScriptedGateway(
       draft(["The purchase was cancelled.", []]),
-      { ...supportedReview(), continuityVerdict: "violated" },
+      { ...supportedReview(), continuityVerdict: "violated", violations: [reviewViolation("continuityVerdict", "The purchase was cancelled.", "The reply ignores the current conversation state.")] },
       draft(["You're welcome. I'm here if you need anything else.", []]),
       supportedReview(),
     );
@@ -608,7 +609,10 @@ describe("grounded response composition", () => {
     expect(response.message).toBe("You're welcome. I'm here if you need anything else.");
     expect(gateway.requests[0]?.system).toContain("Treat a lifecycle acknowledgement as complete");
     expect(gateway.requests[2]?.input).toMatchObject({
-      issues: ["The proposed response violates conversational continuity."],
+      issues: [
+        "The proposed response violates conversational continuity.",
+        expect.stringContaining("Evidence: The purchase was cancelled."),
+      ],
     });
   });
 
@@ -731,7 +735,7 @@ describe("grounded response composition", () => {
     };
     const gateway = new ScriptedGateway(
       draft(["Encontré varias opciones con sus precios.", []]),
-      { ...supportedReview(), continuityVerdict: "violated" },
+      { ...supportedReview(), continuityVerdict: "violated", violations: [reviewViolation("continuityVerdict", "Encontré varias opciones con sus precios.", "The reply ignores the current conversation state.")] },
       draft(["Perfecto. Elegí una de las opciones disponibles para continuar.", []]),
       supportedReview(),
     );
@@ -908,7 +912,7 @@ describe("grounded response composition", () => {
         ["costs 20.000 USD", ["invented-evidence"]],
         [" and is in stock.", []],
       ),
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["costs 20.000 USD", "is in stock"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "costs 20.000 USD", "The proposed reply lacks evidence for this claim."), reviewViolation("unsupportedClaims.1", "is in stock", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["costs 20.000 USD", "is in stock"], approvedClaimIndexes: [] },
       draft(
         ["Encontré ", []],
         ["Family One a 25.000 USD", ["evidence-1"]],
@@ -964,9 +968,9 @@ describe("grounded response composition", () => {
     );
     const gateway = new ScriptedGateway(
       first,
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "lifetime insurance", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
       first,
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "lifetime insurance", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
     );
 
     await expect(composeResponse({
@@ -1001,9 +1005,9 @@ describe("grounded response composition", () => {
     const rejected = draft(["I can book that flight.", []]);
     const gateway = new ScriptedGateway(
       rejected,
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["book that flight"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "book that flight", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["book that flight"], approvedClaimIndexes: [] },
       rejected,
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["book that flight"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "book that flight", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["book that flight"], approvedClaimIndexes: [] },
     );
 
     const response = await composeResponse({
@@ -1044,9 +1048,9 @@ describe("grounded response composition", () => {
     const rejected = draft(["Family One includes lifetime insurance.", ["evidence-1"]]);
     const gateway = new ScriptedGateway(
       rejected,
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "lifetime insurance", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
       rejected,
-      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
+      { verdict: "unsupported", continuityVerdict: "supported", decisionVerdict: "supported", violations: [reviewViolation("unsupportedClaims.0", "lifetime insurance", "The proposed reply lacks evidence for this claim.")], unsupportedClaims: ["lifetime insurance"], approvedClaimIndexes: [] },
     );
 
     const response = await composeResponse({

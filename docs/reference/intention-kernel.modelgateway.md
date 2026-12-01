@@ -12,6 +12,52 @@ Adapter contract for any structured-output model provider.
 export interface ModelGateway
 ```
 
+## Properties
+
+<table><thead><tr><th>
+
+Property
+
+
+</th><th>
+
+Modifiers
+
+
+</th><th>
+
+Type
+
+
+</th><th>
+
+Description
+
+
+</th></tr></thead>
+<tbody><tr><td>
+
+[observeRejection?](./intention-kernel.modelgateway.observerejection.md)
+
+
+</td><td>
+
+`readonly`
+
+
+</td><td>
+
+(stage: string, rejection: [ModelRejection](./intention-kernel.modelrejection.md)<!-- -->) =&gt; void
+
+
+</td><td>
+
+_(Optional)_ Observe a rejected proposal without changing the decision or normal kernel events.
+
+
+</td></tr>
+</tbody></table>
+
 ## Methods
 
 <table><thead><tr><th>

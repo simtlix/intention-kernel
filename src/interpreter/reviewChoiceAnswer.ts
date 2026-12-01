@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { isDeepStrictEqual } from "node:util";
 
@@ -111,8 +112,10 @@ export async function reviewChoiceAnswer(options: {
     capabilities: [],
     signal: options.signal,
   };
-  const result = await options.gateway.invoke(request);
-  const validation = await reviewSchema.validate(result.value);
+  const validation = await invokeValidatedReview(options.gateway, request, {
+    describe: "If the current message does not uniquely select the proposed option ID, use target decision.",
+    targets: review => review.decision === "selected" && review.optionId === serverOption.id ? [] : ["decision"],
+  });
   if (!validation.ok) {
     return validation.issues.map((issue) => ({
       message: `Choice-answer review output was invalid: ${issue.message}`,

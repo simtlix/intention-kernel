@@ -82,8 +82,20 @@ export interface ModelResult<T> {
   readonly durationMs: number;
 }
 
+/** An actual runtime decision, delivered only to the host's private diagnostic observer. */
+export interface ModelRejection {
+  /** Kernel or capability error code. Semantic reviewers use REVIEW_VIOLATION. */
+  readonly rule: string;
+  /** Validated decision field or indexed item rejected by a semantic review. */
+  readonly target?: string;
+  /** Associated model event when available. */
+  readonly eventId?: string;
+}
+
 /** Adapter contract for any structured-output model provider. */
 export interface ModelGateway {
+  /** Observe a rejected proposal without changing the decision or normal kernel events. */
+  readonly observeRejection?: (stage: string, rejection: ModelRejection) => void;
   /** Invoke one structured model task without executing any capability. */
   invoke<T>(request: ModelRequest<T>): Promise<ModelResult<T>>;
 }

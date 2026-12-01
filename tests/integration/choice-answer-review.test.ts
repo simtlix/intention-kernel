@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 
 import { capabilityId, interactionId, type IntentionId } from "../../src/contracts/ids.js";
@@ -101,7 +102,7 @@ describe("ordinary choice answer semantic review", () => {
     const text = "Sí, quiero cotizar un usado como parte de pago";
     const proposed = batch(text, true);
     const gateway = new ReviewGateway({
-      decision: "not_selection", rationale: "The yes introduces the quotation request and never accepts financing.",
+      violations: [reviewViolation("decision", text, "The affirmative introduces a separate request.")], decision: "not_selection", rationale: "The yes introduces the quotation request and never accepts financing.",
     });
     const issues = await runReview({ batch: proposed, snapshot: snapshot(text), gateway, signal });
     expect(issues).toHaveLength(1);

@@ -1,3 +1,4 @@
+import { observeInvalidSample } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -112,6 +113,8 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
     : initialValidation.issues;
   if (initialBatch !== undefined && initialIssues.length === 0) return initialBatch;
 
+  observeInvalidSample(options.gateway, initialRequest.task,
+    initialValidation.ok ? "INTENTION_BATCH_SEMANTICS" : "INTENTION_BATCH_SCHEMA", initialIssues);
   const repairRequest: ModelRequest<IntentionBatch> = {
     ...initialRequest,
     task: "turn.interpret.repair",
@@ -181,6 +184,8 @@ export async function interpretTurn(options: InterpretTurnOptions): Promise<Inte
     return repairedBatch;
   }
 
+  observeInvalidSample(options.gateway, repairRequest.task,
+    repairedValidation.ok ? "INTENTION_BATCH_SEMANTICS" : "INTENTION_BATCH_SCHEMA", repairedIssues);
   throw new ModelGatewayError({
     code: "MODEL_OUTPUT_INVALID",
     message: "The model did not produce a valid turn interpretation after one structural repair.",
@@ -358,7 +363,7 @@ async function validatedInterpretationIssues(
   const boundaryIssues = interpretationBoundaryIssues(batch, selection, options.snapshot, (proposal.lifecycleActions?.length ?? 0) > 0);
   if (boundaryIssues.length > 0) return boundaryIssues;
   const inputIssues = options.compiled === undefined ? [] : await reviewOperationInputs({
-    batch, compiled: options.compiled, snapshot: options.snapshot,
+    batch, compiled: options.compiled, snapshot: options.snapshot, gateway: options.gateway,
   });
   if (inputIssues.length > 0) return inputIssues;
   // Reusing this same-turn semantic rejection avoids asking the inverse

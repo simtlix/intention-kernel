@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 
 import { capabilityId, interactionId, type AgendaItemId, type IntentionId } from "../../src/contracts/ids.js";
@@ -63,7 +64,7 @@ describe("intentions accompanying a supported confirmation", () => {
   ])("rejects re-emitting the owned operation in '$text', including an unchanged bad repair", async ({ text, value }) => {
     const proposed = batch(text, [operation("duplicate", "budget.create", text, { vehicleId: "A" })], value);
     const original = structuredClone(proposed);
-    const gateway = new ReviewGateway({ verdict: "unsupported", rationale: "The words only answer the existing confirmation, not a new budget request." });
+    const gateway = new ReviewGateway({ violations: [reviewViolation("verdict", text, "The proposed operation duplicates the confirmation.")], verdict: "unsupported", rationale: "The words only answer the existing confirmation, not a new budget request." });
     const options = { batch: proposed, snapshot: snapshot(text), gateway, signal };
     const issues = await reviewConfirmationIntentions(options);
     expect(issues).toHaveLength(1);
@@ -137,7 +138,7 @@ describe("confirmation independence through interpretation repair", () => {
       : repairKind === "dropped" ? { intentions: proposed.intentions, contradictions: [] }
       : repairKind === "changed" ? batch(text, [], false) : proposed;
     const supported = { verdict: "supported", rationale: "The current wording confirms the existing budget." };
-    const unsupported = { verdict: "unsupported", rationale: "The additional budget merely re-emits the already-owned operation." };
+    const unsupported = { violations: [reviewViolation("verdict", text, "The proposed operation duplicates the confirmation.")], verdict: "unsupported", rationale: "The additional budget merely re-emits the already-owned operation." };
     const responses: unknown[] = [proposed, supported, unsupported, repaired, supported, unsupported];
     const gateway: ModelGateway = {
       invoke: <T,>(): Promise<ModelResult<T>> => Promise.resolve({

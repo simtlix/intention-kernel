@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { agentId, capabilityId, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
@@ -42,7 +43,7 @@ async function fixture(text = "AT") {
 describe("choice operation review binds requested operations to the proposed capability set", () => {
   it("binds the visible label and position to the same opaque option ID in generation and validation", async () => {
     const current = await fixture("2");
-    const valid = { meaning: "unique_option", optionId: "second", position: 2, label: "Second automatic product", rationale: "The second displayed option." };
+    const valid = { violations: [], meaning: "unique_option", optionId: "second", position: 2, label: "Second automatic product", rationale: "The second displayed option." };
     const gateway = new Gateway([valid]);
     const reviewed = await reviewChoiceCapabilitySelection({ ...current, gateway, signal });
     const outputSchema = gateway.requests[0]?.outputSchema;
@@ -126,7 +127,7 @@ describe("choice operation review binds requested operations to the proposed cap
   it("repairs the AT shortlist to search when the reviewed operation is not selection", async () => {
     const current = await fixture();
     const gateway = new Gateway([current.selection,
-      { meaning: "operation_request", operationCapabilityIds: [searchId], rationale: "AT requests a search refinement, not a unique product." },
+      { violations: [reviewViolation("operationCapabilityIds", "AT", "Filtering was absent from the shortlist.")], meaning: "operation_request", operationCapabilityIds: [searchId], rationale: "AT requests a search refinement, not a unique product." },
       { ...current.selection, capabilityIds: [searchId] }]);
     const selected = await selectCapabilities({ snapshot: current.snapshot, gateway, signal });
     expect(selected.capabilityIds).toEqual([searchId]);
@@ -165,7 +166,7 @@ describe("choice operation review binds requested operations to the proposed cap
 
   it("does not append or route a reviewer-only capability when selection repair ignores it", async () => {
     const current = await fixture();
-    const review = { meaning: "operation_request", operationCapabilityIds: [searchId], rationale: "The request is filtering, not selection." };
+    const review = { violations: [reviewViolation("operationCapabilityIds", "AT", "Filtering was absent from the shortlist.")], meaning: "operation_request", operationCapabilityIds: [searchId], rationale: "The request is filtering, not selection." };
     const gateway = new Gateway([current.selection, review, current.selection, review]);
     const result = await selectCapabilities({ snapshot: current.snapshot, gateway, signal });
     expect(result.mode).toBe("conversational");

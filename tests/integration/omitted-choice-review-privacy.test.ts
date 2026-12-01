@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { agentId, capabilityId, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
@@ -5,7 +6,7 @@ import { compileAgentDefinition } from "../../src/compiler/compileAgentDefinitio
 import { buildContextSnapshot } from "../../src/context/buildContextSnapshot.js";
 import { reviewOmittedChoiceAnswer } from "../../src/interpreter/reviewOmittedChoiceAnswer.js";
 import type { IntentionBatch } from "../../src/contracts/intention.js";
-import type { ModelGateway, ModelRequest, ModelResult } from "../../src/contracts/model.js";
+import type { ModelGateway, ModelRejection, ModelRequest, ModelResult } from "../../src/contracts/model.js";
 
 it("redacts omitted-choice review proposals without changing their durable inputs or option bindings", async () => {
   const marker = "synthetic-private-target";
@@ -35,12 +36,17 @@ it("redacts omitted-choice review proposals without changing their durable input
   const batch: IntentionBatch = { intentions: [intention(owner), intention(extra)], contradictions: [] };
   const original = structuredClone({ batch, interaction: snapshot.interaction });
   const requests: ModelRequest<unknown>[] = [];
-  const gateway: ModelGateway = { invoke: <T>(request: ModelRequest<T>): Promise<ModelResult<T>> => {
+  const observed: { stage: string; rejection: ModelRejection }[] = [];
+  const gateway: ModelGateway = { observeRejection(stage, rejection) {
+    observed.push({ stage, rejection });
+    throw new Error("Diagnostic sink is unavailable");
+  }, invoke: <T>(request: ModelRequest<T>): Promise<ModelResult<T>> => {
     requests.push(request);
-    return Promise.resolve({ value: { verdict: "supported", optionId: "option-one", rationale: "The first current option was requested." } as T,
+    return Promise.resolve({ value: { violations: [reviewViolation("omittedAnswer", "Choose the first option", "The proposed answer omits the selected first item.")], verdict: "supported", optionId: "option-one", rationale: "The first current option was requested." } as T,
       provider: "scripted", model: "test", durationMs: 0 });
   } };
   const issues = await reviewOmittedChoiceAnswer({ batch, snapshot, gateway, signal: AbortSignal.timeout(1000) });
+  expect(observed).toEqual([{ stage: "interaction-answer.review", rejection: { rule: "REVIEW_VIOLATION", target: "omittedAnswer" } }]);
   expect(requests).toHaveLength(1);
   expect(requests[0]?.task).toBe("interaction-answer.review");
   expect(JSON.stringify(requests[0]?.input)).not.toContain(marker);
@@ -56,13 +62,20 @@ it("redacts omitted-choice review proposals without changing their durable input
   const json = await outputSchema?.jsonSchema?.();
   if (!json || !outputSchema) throw Error("Missing omitted-choice schema");
   const generated = z.fromJSONSchema(json);
+  const omission = { verdict: "supported", optionId: "option-one", rationale: "First option selected." };
+  const cited = reviewViolation("omittedAnswer", "Choose the first option", "The proposal omitted the explicit ordinal.");
+  for (const violations of [[], [{ ...cited, evidence: "invented excerpt" }], [{ ...cited, target: "verdict" }],
+    [{ ...cited, reason: cited.evidence }]]) {
+    expect((await outputSchema.validate({ ...omission, violations })).ok).toBe(false);
+  }
+  expect((await outputSchema.validate({ ...omission, violations: [cited] })).ok).toBe(true);
   for (const invalid of [
     { verdict: "supported", optionId: null, rationale: "Cannot bind a selected option." },
     { verdict: "unsupported", optionId: "option-one", rationale: "No selection with a contradictory ID." },
     { verdict: "supported", optionId: "unpublished", rationale: "Unknown current option." },
   ]) {
-    expect(generated.safeParse(invalid).success).toBe(false);
+    expect(generated.safeParse({ ...invalid, violations: [] }).success).toBe(false);
     expect((await outputSchema.validate(invalid)).ok).toBe(false);
   }
-  expect(generated.safeParse({ verdict: "unsupported", optionId: null, rationale: "Independent refinement." }).success).toBe(true);
+  expect(generated.safeParse({ violations: [], verdict: "unsupported", optionId: null, rationale: "Independent refinement." }).success).toBe(true);
 });

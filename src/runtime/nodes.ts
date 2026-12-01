@@ -1,4 +1,5 @@
-import type { ModelGateway, ModelRequest, ModelResult } from "../contracts/model.js";
+import { observeRejection } from "./rejection.js";
+import type { ModelGateway, ModelRejection, ModelRequest, ModelResult } from "../contracts/model.js";
 import type { ModelPromptResolver } from "../contracts/prompt.js";
 import { resolveModelPrompt } from "../prompts/resolveModelPrompt.js";
 import type { KernelClock, KernelIdGenerator } from "../contracts/runtime.js";
@@ -60,7 +61,15 @@ export function createRuntimeNodes(dependencies: RuntimeNodeDependencies) {
       // Validate before any model sees the control. Project only its canonical
       // identity, not host metadata, a fabricated text answer or duplicated values.
       const submitted = state.invocation.selection;
-      const selectedAnswer = resolveSelection(context.interaction, submitted);
+      let selectedAnswer: InteractionAnswer | undefined;
+      try {
+        selectedAnswer = resolveSelection(context.interaction, submitted);
+      } catch (error) {
+        if (error instanceof IntentionKernelError) observeRejection(dependencies.modelGateway, "interaction.selection", {
+          rule: error.code,
+        });
+        throw error;
+      }
       const snapshot = selectedAnswer === undefined || submitted === undefined ? context : deepFreeze({
         ...context,
         interactionSelection: {
@@ -234,6 +243,7 @@ export function createRuntimeNodes(dependencies: RuntimeNodeDependencies) {
         },
       });
       for (const result of execution.results) {
+        observeSkippedStep(dependencies.modelGateway, result);
         const branchParentEventId = branchEventIds.get(result.stepId);
         const type = result.status === "skipped"
           ? "capability.skipped"
@@ -500,6 +510,7 @@ export function createRuntimeNodes(dependencies: RuntimeNodeDependencies) {
           },
         };
         for (const result of automaticExecution.results) {
+          observeSkippedStep(dependencies.modelGateway, result);
           await state.invocation.emitter.emit(
             result.status === "skipped"
               ? "capability.skipped"
@@ -591,6 +602,9 @@ export function createRuntimeNodes(dependencies: RuntimeNodeDependencies) {
           },
         });
       } catch (error) {
+        if (error instanceof IntentionKernelError) observed.observeRejection("response.delivery", {
+          rule: error.code,
+        });
         response = technicalFailureResponse(state.invocation.emitter.events[0]?.correlationId);
         const failure = await state.invocation.emitter.emit("turn.failed", {
           stage: "compose",
@@ -871,6 +885,11 @@ function automaticIntention(options: {
   };
 }
 
+function observeSkippedStep(gateway: ModelGateway, result: StepExecutionResult): void {
+  if (result.status !== "skipped" || result.reason.code === "DEPENDENCY_PENDING") return;
+  observeRejection(gateway, "capability.skipped", { rule: result.reason.code });
+}
+
 class ObservedModelGateway implements ModelGateway {
   lastEventId: string | undefined;
 
@@ -881,6 +900,12 @@ class ObservedModelGateway implements ModelGateway {
     private readonly promptResolver?: ModelPromptResolver,
   ) {
     this.lastEventId = causationId;
+  }
+
+  observeRejection(stage: string, rejection: ModelRejection): void {
+    observeRejection(this.gateway, stage, {
+      ...rejection, ...(this.lastEventId === undefined ? {} : { eventId: this.lastEventId }),
+    });
   }
 
   async invoke<T>(request: ModelRequest<T>): Promise<ModelResult<T>> {

@@ -651,6 +651,7 @@ export interface ModelCapabilitySummary {
 // @public
 export interface ModelGateway {
     invoke<T>(request: ModelRequest<T>): Promise<ModelResult<T>>;
+    readonly observeRejection?: (stage: string, rejection: ModelRejection) => void;
 }
 
 // @public
@@ -709,6 +710,13 @@ export interface ModelPromptReference {
 // @public
 export interface ModelPromptResolver {
     resolve(reference: ModelPromptReference): ResolvedModelPrompt;
+}
+
+// @public
+export interface ModelRejection {
+    readonly eventId?: string;
+    readonly rule: string;
+    readonly target?: string;
 }
 
 // @public

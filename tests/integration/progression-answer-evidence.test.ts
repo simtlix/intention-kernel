@@ -1,3 +1,4 @@
+import { reviewViolation } from "./reviewViolation.js";
 import { describe, expect, it } from "vitest";
 import { agentId, capabilityId, defineAgent, defineCapability, defineSchema } from "../../src/index.js";
 import { compileAgentDefinition } from "../../src/compiler/compileAgentDefinition.js";
@@ -52,12 +53,12 @@ describe("progression continuation evidence", () => {
     const batch = { intentions, contradictions: [], answerToInteraction: { interactionId: "explore", evidence: scenario.answerEvidence,
       value: { kind: "progression.continue", occurrenceId: "explore" },
     } };
-    const review = { verdict: scenario.accepted ? "supported" : "unsupported", rationale: scenario.accepted
+    const review = { violations: !scenario.accepted ? [reviewViolation("verdict", scenario.answerEvidence, "The words support the independent request alone.")] : [], verdict: scenario.accepted ? "supported" : "unsupported", rationale: scenario.accepted
       ? "The user separately requests the exact exit offered by the current interaction."
       : "Agreement modifies the requested information; it does not authorize leaving the group for checkout.",
     };
     const gateway = new Gateway(scenario.droppedExit ? [batch, { intentions, contradictions: [] },
-      { continuation: "requested", evidence: "then continue to checkout", rationale: "The current message explicitly requests details and then continuing to checkout; omitting the exit loses that request." },
+      { violations: [reviewViolation("omittedAnswer", "then continue to checkout", "A separate explicit continuation was dropped.")], continuation: "requested", evidence: "then continue to checkout", rationale: "The current message explicitly requests details and then continuing to checkout; omitting the exit loses that request." },
     ] : [batch, ...(scenario.review ? [review] : []),
       ...(scenario.accepted ? intentions.length === 0 ? [] : [{ verdict: "supported", rationale: "The details request has independent current wording." }]
         : [{ intentions, contradictions: [] }, ...(!scenario.review ? [{ continuation: "not_requested", evidence: "", rationale: "The complete message requests information only; omitting continuation preserves that request." }] : []),
@@ -105,7 +106,7 @@ describe("progression continuation evidence", () => {
       evidence: [{ text: message, meaning: "Continue with purchase", messageIndex: 0 }],
       proposedCapability: "purchase.create", input: {}, resolution: "resolved" }], contradictions: [], answerToInteraction };
     const gateway = new Gateway([initial,
-      { verdict: exitSupported ? "supported" : "unsupported", rationale: exitSupported
+      { violations: !exitSupported ? [reviewViolation("verdict", message, "The operation was requested without separate consent to continue.")] : [], verdict: exitSupported ? "supported" : "unsupported", rationale: exitSupported
         ? "The user explicitly accepts the exact continuation offered by the active menu."
         : "The wording requests the operation directly, without independently accepting this menu exit." },
       exitSupported ? { intentions: [], contradictions: [], answerToInteraction } : { intentions: initial.intentions, contradictions: [] },

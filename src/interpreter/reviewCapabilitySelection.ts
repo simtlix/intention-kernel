@@ -1,3 +1,4 @@
+import { invokeValidatedReview } from "../runtime/rejection.js";
 import { kernelPrompt } from "../prompts/catalog.js";
 import { z } from "zod";
 
@@ -78,8 +79,7 @@ export async function reviewUnboundCapabilitySelection(
     capabilities: [],
     signal: options.signal,
   };
-  const result = await options.gateway.invoke(request);
-  const validation = await reviewSchema.validate(result.value);
+  const validation = await invokeValidatedReview(options.gateway, request);
   if (!validation.ok) {
     return validation.issues.map((issue) => ({
       message: `Capability selection review output was invalid: ${issue.message}`,
@@ -135,8 +135,12 @@ export async function reviewChoiceCapabilitySelection(
       .map((capability) => ({ detail: "contract" as const, ...capability })),
     signal: options.signal,
   };
-  const result = await options.gateway.invoke(request);
-  const validation = await choiceReviewSchema.validate(result.value);
+  const validation = await invokeValidatedReview(options.gateway, request, {
+    describe: "For ambiguous_or_unrelated use target meaning. For an operation_request naming any capability outside the proposed selection use target operationCapabilityIds.",
+    targets: review => review.meaning === "ambiguous_or_unrelated" ? ["meaning"] :
+      review.meaning === "operation_request" && review.operationCapabilityIds.some(id => !options.selection.capabilityIds.some(selected => selected === id))
+        ? ["operationCapabilityIds"] : [],
+  });
   if (!validation.ok) {
     return { issues: validation.issues.map((issue) => ({
       message: `Choice capability selection review output was invalid: ${issue.message}`,
@@ -203,8 +207,7 @@ export async function reviewActiveInteractionDiversion(
     capabilities,
     signal: options.signal,
   };
-  const result = await options.gateway.invoke(request);
-  const validation = await reviewSchema.validate(result.value);
+  const validation = await invokeValidatedReview(options.gateway, request);
   if (!validation.ok) {
     return validation.issues.map((issue) => ({
       message: `Active-interaction capability review output was invalid: ${issue.message}`,
