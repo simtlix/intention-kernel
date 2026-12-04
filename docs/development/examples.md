@@ -2,6 +2,10 @@
 
 These commands run example applications from a clone of the Intention Kernel repository. They require its development dependencies. For an installed library, use the [application examples](../examples/index.md) and call the public API from your project.
 
+## Live Observatory
+
+The [Live Observatory showcase](https://github.com/simtlix/intention-kernel/tree/main/examples/showcase) is a runnable Vue and Express app backed by PostgreSQL. Choose Commerce, Travel or Support, then open **Scenario guide** to try a catalog selection, an image upload or a comparison between traditional and decision-model routing.
+
 ## Declarative evaluation tutorial
 
 ```sh

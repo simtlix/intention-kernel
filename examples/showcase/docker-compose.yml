@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: intention_showcase
+      POSTGRES_USER: showcase
+      POSTGRES_PASSWORD: showcase
+    ports:
+      - "127.0.0.1:${SHOWCASE_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U showcase -d intention_showcase"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - intention_showcase_pg:/var/lib/postgresql/data
+
+volumes:
+  intention_showcase_pg:

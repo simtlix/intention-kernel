@@ -1,0 +1,53 @@
+{
+  "name": "intention-kernel-showcase",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x",
+    "npm": "10.x"
+  },
+  "packageManager": "npm@10.9.8",
+  "scripts": {
+    "kernel:install": "npm --prefix ../.. ci && npm ci",
+    "db:migrate": "node --env-file=.env ./scripts/migrate.mjs",
+    "dev": "concurrently -k -n api,ui -c magenta,cyan \"npm:dev:api\" \"npm:dev:ui\"",
+    "dev:api": "tsx watch --env-file=.env src/server.ts",
+    "dev:ui": "vite --config web/vite.config.ts",
+    "start": "node --env-file=.env dist/src/server.js",
+    "build": "npm run build:server && npm run build:ui",
+    "build:server": "tsc -p tsconfig.json",
+    "build:ui": "vite build --config web/vite.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && vue-tsc -p web/tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "npm run e2e",
+    "e2e": "tsx --env-file=.env e2e/run.ts",
+    "e2e:adapter": "tsx --env-file=.env e2e/adapter-conformance.e2e.ts",
+    "e2e:interactive": "tsx --env-file=.env e2e/interactive-chat.e2e.ts",
+    "verify:static": "npm run typecheck && npm run lint && npm run build",
+    "verify": "npm run verify:static && npm run e2e"
+  },
+  "dependencies": {
+    "@google/genai": "1.34.0",
+    "@lucide/vue": "^1.40.0",
+    "express": "5.2.1",
+    "intention-kernel": "file:../..",
+    "pg": "8.23.0",
+    "vue": "3.5.47",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/express": "5.0.6",
+    "@types/node": "22.20.1",
+    "@types/pg": "8.23.1",
+    "@vitejs/plugin-vue": "5.2.4",
+    "concurrently": "9.1.2",
+    "eslint": "10.9.1",
+    "tsx": "4.23.13",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.69.0",
+    "vite": "6.4.6",
+    "vue-tsc": "2.2.12"
+  }
+}

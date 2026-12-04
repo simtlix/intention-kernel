@@ -15,6 +15,7 @@ export default tseslint.config(
       "**/.cache/**",
       "design/**",
       "coverage/**",
+      "examples/showcase/**",
       "docs/.vitepress/cache/**",
       "docs/.vitepress/dist/**",
     ],

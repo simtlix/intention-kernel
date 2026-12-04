@@ -2,7 +2,7 @@
 
 # Intention Kernel
 
-[Documentation](https://simtlix.github.io/intention-kernel/) · [Releases](https://github.com/simtlix/intention-kernel/releases) · [Issues](https://github.com/simtlix/intention-kernel/issues)
+[Documentation](https://simtlix.github.io/intention-kernel/) · [Live Observatory example](https://github.com/simtlix/intention-kernel/tree/main/examples/showcase) · [Releases](https://github.com/simtlix/intention-kernel/releases) · [Issues](https://github.com/simtlix/intention-kernel/issues)
 
 ![A catalog request moves through interpretation, authorization, execution, and grounding before its response and state are committed. Models propose; the kernel decides.](https://simtlix.github.io/intention-kernel/readme/intention-kernel-flow.gif)
 
