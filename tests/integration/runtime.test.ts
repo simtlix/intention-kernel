@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   agentId,
@@ -13,6 +13,7 @@ import {
   turnId,
   type CapabilityDefinition,
   KernelConfigurationError,
+  type KernelOptions,
   type ModelGateway,
   type ModelRequest,
   type ModelResult,
@@ -145,13 +146,14 @@ function selected(...capabilityIds: string[]) {
   };
 }
 
-function kernel(gateway: ModelGateway) {
+function kernel(gateway: ModelGateway, capabilitySelection?: KernelOptions["capabilitySelection"]) {
   const events = createEventCollector();
   let sequence = 0;
   return {
     events,
     value: createKernel({
       modelGateway: gateway,
+      ...(capabilitySelection === undefined ? {} : { capabilitySelection }),
       durability: createMemoryDurability({ now: () => "2026-09-03T10:00:00.000Z" }),
       eventSink: events,
       clock: { now: () => "2026-09-03T10:00:00.000Z" },
@@ -164,6 +166,108 @@ function kernel(gateway: ModelGateway) {
 const supported = { verdict: "supported", continuityVerdict: "supported", decisionVerdict: "supported", unsupportedClaims: [], approvedClaimIndexes: [] };
 const draft = (...parts: readonly (readonly [text: string, evidenceIds: readonly string[]])[]) => ({
   parts: parts.map(([text, evidenceIds]) => ({ text, evidenceIds })),
+});
+
+describe("capability selection strategy", () => {
+  const text = "Hello there";
+  const greeting = {
+    mode: "conversational", capabilityIds: [], rationale: "The user is greeting the assistant.",
+    evidence: [{ text, meaning: "Greeting", messageIndex: 0 }],
+  };
+  const request = { threadId: threadId("routing-thread"), turnId: turnId("routing-turn"), input: { text } };
+  const answer = (value: unknown) => ({ provider: "fixture", model: "decision-model", durationMs: 1, value });
+  function traditional(turns = 1) {
+    return new TaskGateway({
+      "capability.select": [greeting],
+      "response.compose": Array.from({ length: turns }, () => draft(["Hello!", []])),
+      "response.grounding-review": Array.from({ length: turns }, () => supported),
+    });
+  }
+
+  it("applies the configured mode to each agent on a shared kernel", async () => {
+    const gateway = traditional(2);
+    const select = vi.fn(() => Promise.resolve(answer(greeting)));
+    const base = definition();
+    const runtime = kernel(gateway, id => id === base.id
+      ? { mode: "decision", models: [{ select }] } : { mode: "traditional" });
+    const decisionAgent = await runtime.value.compile(base);
+    const traditionalAgent = await runtime.value.compile(defineAgent({ ...base, id: agentId("traditional.agent") }));
+    expect((await decisionAgent.run(request)).response.grounded).toBe(true);
+    expect(gateway.requests.map(r => r.task)).toEqual(["response.compose", "response.grounding-review"]);
+    expect((await traditionalAgent.run({ ...request, threadId: threadId("other-thread") })).response.grounded).toBe(true);
+    expect(gateway.requests.slice(2).map(r => r.task)).toEqual(["capability.select", "response.compose", "response.grounding-review"]);
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
+  it("resumes an existing conversation when only the kernel routing strategy changes", async () => {
+    const durability = createMemoryDurability();
+    const gateway = traditional(2);
+    const base = definition();
+    const first = await createKernel({ modelGateway: gateway, durability }).compile(base);
+    const initial = await first.run(request);
+    const nextText = "Hello again";
+    const select = vi.fn(() => Promise.resolve(answer({
+      ...greeting, evidence: [{ text: nextText, meaning: "Another greeting", messageIndex: 2 }],
+    })));
+    const second = await createKernel({
+      modelGateway: gateway, durability, capabilitySelection: { mode: "decision", models: [{ select }] },
+    }).compile(base);
+    expect(second.fingerprint).toBe(first.fingerprint);
+    const next = await second.run({ ...request, turnId: turnId("second-turn"), input: { text: nextText } });
+    expect(next.response.grounded).toBe(true);
+    expect(next.checkpoint.revision).toBe(initial.checkpoint.revision + 1);
+    expect(next.checkpoint.messages.slice(0, 2)).toEqual(initial.checkpoint.messages);
+    expect(gateway.requests.filter(r => r.task === "capability.select")).toHaveLength(1);
+    expect(select).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["abstain", "error"] as const)("tries the next decision model after %s", async outcome => {
+    const gateway = traditional();
+    const calls: string[] = [];
+    const runtime = kernel(gateway, { mode: "decision", models: [
+      { select() {
+        calls.push("first");
+        return outcome === "error" ? Promise.reject(new Error("Provider unavailable")) : Promise.resolve(undefined);
+      } },
+      { select() { calls.push("second"); return Promise.resolve(answer(greeting)); } },
+      { select() { calls.push("third"); return Promise.resolve(undefined); } },
+    ] });
+    const agent = await runtime.value.compile(definition());
+    expect((await agent.run(request)).response.grounded).toBe(true);
+    expect(calls).toEqual(["first", "second"]);
+    expect(gateway.requests.map(r => r.task)).toEqual(["response.compose", "response.grounding-review"]);
+  });
+
+  it.each([
+    { text: "Invented quote", messageIndex: 0 },
+    { text, messageIndex: 8 },
+  ])("falls back to the original model and task for ungrounded decision evidence $messageIndex/$text", async evidence => {
+    const gateway = traditional();
+    const select = vi.fn(() => Promise.resolve(answer({ ...greeting, evidence: [{ ...evidence, meaning: "Greeting" }] })));
+    const runtime = kernel(gateway, { mode: "decision", models: [{ select }] });
+    const base = definition();
+    const agent = await runtime.value.compile(defineAgent({ ...base,
+      modelPolicy: { ...base.modelPolicy, "capability.select": "original-selector" },
+    }));
+    expect((await agent.run(request)).response.grounded).toBe(true);
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(gateway.requests.map(r => r.task)).toEqual(["capability.select", "response.compose", "response.grounding-review"]);
+    expect(gateway.requests[0]?.model).toBe("original-selector");
+  });
+
+  it("propagates turn cancellation without invoking another model or repairing", async () => {
+    const gateway = traditional();
+    const controller = new AbortController();
+    const stopped = new Error("User cancelled");
+    const next = vi.fn(() => Promise.resolve(answer(greeting)));
+    const runtime = kernel(gateway, { mode: "decision", models: [
+      { select() { controller.abort(stopped); return Promise.reject(stopped); } }, { select: next },
+    ] });
+    const agent = await runtime.value.compile(definition());
+    await expect(agent.run({ ...request, signal: controller.signal })).rejects.toThrow("User cancelled");
+    expect(next).not.toHaveBeenCalled();
+    expect(gateway.requests).toEqual([]);
+  });
 });
 
 describe("compiled LangGraph agent", () => {

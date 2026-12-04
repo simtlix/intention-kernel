@@ -237,13 +237,23 @@ async function withClickedOperationInput(batch: IntentionBatch, options: Interpr
   const { snapshot, compiled } = options;
   const selection = snapshot.interactionSelection;
   if (selection === undefined || snapshot.interaction?.id !== selection.interactionId) return batch;
-  const target = snapshot.interaction.options?.find(option => option.id === selection.optionId)?.targetCapabilityId;
+  const option = snapshot.interaction.options?.find(candidate => candidate.id === selection.optionId);
+  const target = option?.targetCapabilityId;
   const capability = target === undefined ? undefined : compiled?.capabilities.get(target);
-  if (capability?.effect !== "read" || capability.automation === undefined) return batch;
+  if (capability?.effect !== "read") return batch;
   const automation = capability.automation;
+  if (automation === undefined) {
+    // The executor receives the validated choice separately. Only its unique
+    // target may use an empty input object, subject to the target's own schema.
+    const answer = options.validatedInteractionAnswer;
+    const owner = resolveInteractionAnswerOwner(snapshot, answer);
+    if (owner === undefined || owner.capabilityId !== target || owner.pending !== undefined ||
+      !isDeepStrictEqual(answer?.value, option?.value) ||
+      batch.intentions.filter(intention => intention.proposedCapability === target).length !== 1) return batch;
+  }
   const intentions = await Promise.all(batch.intentions.map(async intention => {
     if (intention.resolution !== "resolved" || intention.proposedCapability !== target || intention.input != null) return intention;
-    const input = automation.createInput({ currentMessage: snapshot.currentMessage, facts: snapshot.facts });
+    const input = automation === undefined ? {} : automation.createInput({ currentMessage: snapshot.currentMessage, facts: snapshot.facts });
     const validation = await capability.input.validate(input);
     return validation.ok ? { ...intention, input: validation.value } : intention;
   }));

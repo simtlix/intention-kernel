@@ -37,6 +37,27 @@ Description
 </th></tr></thead>
 <tbody><tr><td>
 
+[capabilitySelection?](./intention-kernel.kerneloptions.capabilityselection.md)
+
+
+</td><td>
+
+`readonly`
+
+
+</td><td>
+
+[CapabilitySelectionStrategy](./intention-kernel.capabilityselectionstrategy.md) \| ((agentId: [AgentId](./intention-kernel.agentid.md)<!-- -->) =&gt; [CapabilitySelectionStrategy](./intention-kernel.capabilityselectionstrategy.md)<!-- -->)
+
+
+</td><td>
+
+_(Optional)_ Strategy for the initial capability selection, resolved once per compiled agent. Defaults to traditional.
+
+
+</td></tr>
+<tr><td>
+
 [clock?](./intention-kernel.kerneloptions.clock.md)
 
 

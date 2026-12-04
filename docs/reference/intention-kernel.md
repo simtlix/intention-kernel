@@ -160,6 +160,28 @@ Validate and brand a capability ID.
 </td></tr>
 <tr><td>
 
+[createDecisionsApiModel(options)](./intention-kernel.createdecisionsapimodel.md)
+
+
+</td><td>
+
+Adapt a typed Decisions endpoint to the kernel's initial shortlist contract.
+
+
+</td></tr>
+<tr><td>
+
+[createGeminiDecisionsModel(options)](./intention-kernel.creategeminidecisionsmodel.md)
+
+
+</td><td>
+
+Use the native Gemini Decisions API for the kernel's initial capability shortlist.
+
+
+</td></tr>
+<tr><td>
+
 [createKernel(options)](./intention-kernel.createkernel.md)
 
 
@@ -439,6 +461,17 @@ Input available when a capability is invoked by trusted progression authority.
 </td></tr>
 <tr><td>
 
+[CapabilityDecisionModel](./intention-kernel.capabilitydecisionmodel.md)
+
+
+</td><td>
+
+Host adapter for the initial capability shortlist. Return undefined to abstain.
+
+
+</td></tr>
+<tr><td>
+
 [CapabilityDefinition](./intention-kernel.capabilitydefinition.md)
 
 
@@ -604,6 +637,17 @@ Persisted conversation message.
 </td></tr>
 <tr><td>
 
+[DecisionsApiModelOptions](./intention-kernel.decisionsapimodeloptions.md)
+
+
+</td><td>
+
+Connection and certainty settings for a typed Decisions HTTP endpoint.
+
+
+</td></tr>
+<tr><td>
+
 [Durability](./intention-kernel.durability.md)
 
 
@@ -753,6 +797,17 @@ Reference to a versioned fact.
 </td><td>
 
 Fact required before a capability can execute.
+
+
+</td></tr>
+<tr><td>
+
+[GeminiDecisionsModelOptions](./intention-kernel.geminidecisionsmodeloptions.md)
+
+
+</td><td>
+
+Google Gemini Developer API settings for capability selection.
 
 
 </td></tr>
@@ -1355,6 +1410,17 @@ Stable capability identifier such as `product.search`<!-- -->.
 </td><td>
 
 Result returned by a capability.
+
+
+</td></tr>
+<tr><td>
+
+[CapabilitySelectionStrategy](./intention-kernel.capabilityselectionstrategy.md)
+
+
+</td><td>
+
+Choose the existing structured selector or try decision models in order before that selector.
 
 
 </td></tr>

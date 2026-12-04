@@ -38,6 +38,61 @@ modelPolicy: {
 
 The values are opaque to the kernel. A gateway may map them to Gemini, OpenAI, Anthropic, a local model, or a routing service. Switching providers does not change capabilities, facts, policies, or checkpoint state.
 
+## Choosing a capability selector
+
+`createKernel` uses the traditional structured gateway by default. Set `capabilitySelection` to choose a decision model for the initial `capability.select` call. The following host configuration accepts `traditional` or `decision` and only reads the provider credential when decisions are enabled.
+
+```ts
+import { createDecisionsApiModel, createKernel, type CapabilitySelectionStrategy } from "intention-kernel";
+
+function selectStrategy(mode: "traditional" | "decision"): CapabilitySelectionStrategy {
+  if (mode === "traditional") return { mode };
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) throw new Error("OPENROUTER_API_KEY is required for decision mode");
+  const endpoint = "https://openrouter.ai/api/alpha/decisions";
+  const models = [
+    "perplexity/pplx-decider-v1.3:free",
+    "perplexity/pplx-decider-flash-v1.3:free",
+  ].map(model => createDecisionsApiModel({ endpoint, apiKey, model, timeoutMs: 2_000 }));
+  return { mode, models };
+}
+
+const kernel = createKernel({
+  modelGateway,
+  durability,
+  capabilitySelection: selectStrategy(process.env.CAPABILITY_SELECTION_MODE === "decision" ? "decision" : "traditional"),
+});
+```
+
+For a rollout by agent, supply a function such as `capabilitySelection: id => id === pilotAgentId ? pilotStrategy : { mode: "traditional" }`. The kernel resolves it at compile time. Existing agent manifests and checkpoints can be reused when the host switches strategies.
+
+Models are tried in order. If a model abstains, returns invalid evidence, or encounters a provider error, the kernel tries the next model while the turn is active. After the last attempt it sends the original request to the traditional selector. Structural repairs, semantic reviews, interpretation and response composition use the existing structured gateway. A validated progression selection retains its deterministic path.
+
+The HTTP adapter asks for a routing mode and scores each registered capability independently, so two plausible operations can both reach interpretation. It uses the kernel's resolved instructions, projected context and compact capability summaries. For Perplexity's native service, set `endpoint` to `https://api.perplexity.ai/v1/decisions`, use a Perplexity API key, and set `model` to `pplx-decider-v1.3` or `pplx-decider-flash-v1.3`. Other transports, including local classifiers, can implement `CapabilityDecisionModel.select` and return `undefined` when uncertain. [Perplexity Decisions](https://docs.perplexity.ai/docs/decisions/decisions) · [OpenRouter Decisions](https://openrouter.ai/docs/guides/features/decisions)
+
+A custom adapter returns the provider, actual model, duration in milliseconds, and a `value` with `mode`, `capabilityIds`, `rationale` and `evidence`. The modes are `selected`, `selected_with_control`, `control`, `conversational` and `no_match`. Each citation carries literal `text`, its `messageIndex` and its `meaning`. Decision mode requires visible citations, including evidence from the current message. On cancellation, propagate the request's `AbortSignal`.
+
+The HTTP adapter defaults to `minConfidence: 0.8`, `timeoutMs: 5000` and a budget of `maxQuestions: 128` per attempt. Choose a confidence threshold using labeled turns from your own catalog. Set `binaryOnly: true` for endpoints that support only yes/no questions, such as Respan Span-01 Lite on OpenRouter. If a request would exceed the configured question budget, the adapter abstains before sending it.
+
+### Google Gemini Decisions
+
+Use `createGeminiDecisionsModel` to put Google's native `gemini-decision-1` in the same ordered list. It evaluates the routing mode, individual capabilities and their supporting excerpts in one request to the Gemini Developer API. The host can set `minConfidence`, `timeoutMs` and `maxQuestions`. Google accepts up to 1,000 questions per request. [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api)
+
+```ts
+import { createGeminiDecisionsModel, createKernel } from "intention-kernel";
+
+const apiKey = process.env.GEMINI_API_KEY;
+if (!apiKey) throw new Error("GEMINI_API_KEY is required for Gemini Decisions");
+const gemini = createGeminiDecisionsModel({ apiKey });
+const kernel = createKernel({
+  modelGateway,
+  durability,
+  capabilitySelection: { mode: "decision", models: [gemini] },
+});
+```
+
+To try Gemini after an existing Decider, set `models: [decider, gemini]`. If both abstain, the traditional selector receives the original request.
+
 ## Structured output
 
 The runtime expects structured values for interpretation, response composition, and grounding review. The gateway must enforce the supplied schema using the strongest mechanism supported by its provider.

@@ -92,6 +92,11 @@ export interface CapabilityAutomationContext {
 }
 
 // @public
+export interface CapabilityDecisionModel {
+    select(request: ModelRequest<unknown>): Promise<ModelResult<unknown> | undefined>;
+}
+
+// @public
 export interface CapabilityDefinition<TInput, TOutput> {
     readonly automation?: CapabilityAutomation;
     readonly confirmation: "none" | "required" | "capability";
@@ -229,6 +234,14 @@ export type CapabilityResult<TOutput> = {
 };
 
 // @public
+export type CapabilitySelectionStrategy = {
+    readonly mode: "traditional";
+} | {
+    readonly mode: "decision";
+    readonly models: readonly CapabilityDecisionModel[];
+};
+
+// @public
 export interface CapabilityTurnContext {
     readonly continuation?: unknown;
     readonly currentMessage: ConversationMessage;
@@ -278,7 +291,24 @@ export interface ConversationMessage {
 }
 
 // @public
+export function createDecisionsApiModel(options: DecisionsApiModelOptions): CapabilityDecisionModel;
+
+// @public
+export function createGeminiDecisionsModel(options: GeminiDecisionsModelOptions): CapabilityDecisionModel;
+
+// @public
 export function createKernel(options: KernelOptions): IntentionKernel;
+
+// @public
+export interface DecisionsApiModelOptions {
+    readonly apiKey: string;
+    readonly binaryOnly?: boolean;
+    readonly endpoint: string;
+    readonly maxQuestions?: number;
+    readonly minConfidence?: number;
+    readonly model: string;
+    readonly timeoutMs?: number;
+}
 
 // @public
 export function defineAgent(definition: AgentDefinition): AgentDefinition;
@@ -445,6 +475,12 @@ export type FactType = BrandedId<"FactType">;
 export const factType: (value: string) => FactType;
 
 // @public
+export interface GeminiDecisionsModelOptions extends Pick<DecisionsApiModelOptions, "minConfidence" | "timeoutMs" | "maxQuestions"> {
+    readonly apiKey: string;
+    readonly model?: string;
+}
+
+// @public
 export function getKernelPromptDefinitions(): readonly ModelPromptDefinition[];
 
 // @public
@@ -602,6 +638,7 @@ export interface KernelLimits {
 
 // @public
 export interface KernelOptions {
+    readonly capabilitySelection?: CapabilitySelectionStrategy | ((agentId: AgentId) => CapabilitySelectionStrategy);
     readonly clock?: KernelClock;
     readonly durability: Durability;
     readonly eventSink?: EventSink;

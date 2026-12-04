@@ -2,13 +2,16 @@ import { randomUUID } from "node:crypto";
 
 import { compileAgentDefinition } from "../compiler/compileAgentDefinition.js";
 import type { AgentDefinition } from "../contracts/agent.js";
+import type { CapabilityDecisionModel, CapabilitySelectionStrategy } from "../contracts/capabilitySelection.js";
 import type { Durability } from "../contracts/durability.js";
 import { KernelConfigurationError } from "../contracts/errors.js";
 import type { EventSink } from "../contracts/events.js";
+import type { AgentId } from "../contracts/ids.js";
 import type { ModelGateway } from "../contracts/model.js";
 import type { ModelPromptResolver } from "../contracts/prompt.js";
 import type { KernelClock, KernelIdGenerator, KernelLimits } from "../contracts/runtime.js";
 import type { CompiledAgent } from "../contracts/turn.js";
+import { withDecisionModels } from "./capabilitySelectionGateway.js";
 import { compileLangGraphRuntime } from "./compileLangGraphRuntime.js";
 import { createCompiledAgent } from "./compiledAgent.js";
 
@@ -22,6 +25,8 @@ export interface IntentionKernel {
 export interface KernelOptions {
   /** Provider-neutral structured model adapter. */
   readonly modelGateway: ModelGateway;
+  /** Strategy for the initial capability selection, resolved once per compiled agent. Defaults to traditional. */
+  readonly capabilitySelection?: CapabilitySelectionStrategy | ((agentId: AgentId) => CapabilitySelectionStrategy);
   /** Resolve pinned instruction revisions synchronously before observation/provider invocation. */
   readonly promptResolver?: ModelPromptResolver;
   /** Host persistence, locking, replay and effect-ledger adapter. */
@@ -57,8 +62,11 @@ export function createKernel(options: KernelOptions): IntentionKernel {
       const cached = cache.get(definition);
       if (cached !== undefined) return cached;
       const compiling = compileAgentDefinition(definition).then((compiled) => {
+        const strategy = typeof options.capabilitySelection === "function"
+          ? options.capabilitySelection(definition.id) : options.capabilitySelection;
+        const modelGateway = selectionGateway(options.modelGateway, strategy);
         const graph = compileLangGraphRuntime({
-          modelGateway: options.modelGateway,
+          modelGateway,
           ...(options.promptResolver === undefined ? {} : { promptResolver: options.promptResolver }),
           ports: options.ports ?? {},
           clock,
@@ -81,6 +89,21 @@ export function createKernel(options: KernelOptions): IntentionKernel {
       return compiling;
     },
   });
+}
+
+function selectionGateway(traditional: ModelGateway, strategy: unknown): ModelGateway {
+  if (strategy === undefined) return traditional;
+  if (strategy === null || typeof strategy !== "object" || !("mode" in strategy)) invalidDependency("capabilitySelection");
+  if (strategy.mode === "traditional") return traditional;
+  if (strategy.mode !== "decision" || !("models" in strategy) || !Array.isArray(strategy.models) || strategy.models.length === 0) {
+    invalidDependency("capabilitySelection");
+  }
+  const models: unknown[] = Array.from(strategy.models as readonly unknown[]);
+  if (!models.every((model): model is CapabilityDecisionModel =>
+    typeof model === "object" && model !== null && "select" in model && typeof model.select === "function")) {
+    invalidDependency("capabilitySelection.models");
+  }
+  return withDecisionModels(traditional, models);
 }
 
 function validateKernelOptions(options: KernelOptions): void {

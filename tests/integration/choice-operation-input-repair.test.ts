@@ -8,28 +8,33 @@ import type { ResponseBrief } from "../../src/contracts/response.js";
 import { createMemoryDurability } from "../../src/testing/createMemoryDurability.js";
 
 const rawInput = z.strictObject({ request: z.string().min(1) });
-const requestSchema = defineSchema<{ request: string }>({
-  vendor: "zod",
-  validate: (value) => {
-    const parsed = rawInput.safeParse(value);
-    return parsed.success ? { value: parsed.data } : { issues: parsed.error.issues.map((issue) => ({ message: issue.message, path: issue.path })) };
-  },
-  jsonSchema: () => z.toJSONSchema(rawInput),
-});
+function defineRequestSchema(schema: z.ZodType<{ request: string }>) {
+  return defineSchema<{ request: string }>({
+    vendor: "zod",
+    validate: (value) => {
+      const parsed = schema.safeParse(value);
+      return parsed.success ? { value: parsed.data } : { issues: parsed.error.issues.map((issue) => ({ message: issue.message, path: issue.path })) };
+    },
+    jsonSchema: () => z.toJSONSchema(schema, { io: "input" }),
+  });
+}
+const requestSchema = defineRequestSchema(rawInput);
+const defaultRequestSchema = defineRequestSchema(rawInput.extend({ request: rawInput.shape.request.default("active choice") }));
 const resultSchema = defineSchema<Record<string, unknown>>({
   vendor: "test", validate: (value) => ({ value: value as Record<string, unknown> }), jsonSchema: () => ({ type: "object" }),
 });
 
-async function fixture({ missingAmount = false, compound = false, invalidRepair = false, emptyValidationIssues = false, clicked = false, omitInput = false } = {}) {
+async function fixture({ missingAmount = false, compound = false, invalidRepair = false, emptyValidationIssues = false, clicked = false, omitInput = false, invalidInput = false, quoteInput = "automated" } = {}) {
   const message = compound ? "La de 24 cuotas y decime el horario" : "La de 24 cuotas";
   const quoteId = capabilityId("credit.quote");
   const hoursId = capabilityId("office.hours");
+  const target = clicked || quoteInput !== "automated" ? { targetCapabilityId: quoteId } : {};
   const choice = { id: interactionId("current-term"), kind: "choice" as const, capabilityId: quoteId,
     goal: "¿En cuántas cuotas querés financiar?", requestedFacts: [],
-    options: [{ id: "term-12", label: "12 cuotas", ...(clicked ? { targetCapabilityId: quoteId } : {}), value: { term: 12 } }, { id: "term-24", label: "24 cuotas", ...(clicked ? { targetCapabilityId: quoteId } : {}), value: { term: 24 } }],
+    options: [{ id: "term-12", label: "12 cuotas", ...target, value: { term: 12 } }, { id: "term-24", label: "24 cuotas", ...target, value: { term: 24 } }],
   };
   const answerToInteraction = { interactionId: choice.id, value: "term-24", evidence: "La de 24 cuotas" };
-  const intention = { objective: "Calcular la cotización", proposedCapability: quoteId, input: null, references: [], resolution: "resolved",
+  const intention = { objective: "Calcular la cotización", proposedCapability: quoteId, references: [], resolution: "resolved",
     evidence: [{ text: "La de 24 cuotas", meaning: "Select the current term", messageIndex: 1 }],
   };
   const independent = { objective: "Consultar el horario", proposedCapability: hoursId, input: { request: "decime el horario" }, references: [], resolution: "resolved",
@@ -41,8 +46,10 @@ async function fixture({ missingAmount = false, compound = false, invalidRepair 
     requests.push(request);
     let value: unknown;
     if (request.task === "capability.select") value = { mode: "selected", capabilityIds: compound ? [quoteId, hoursId] : [quoteId], rationale: "Current exact choice and independently requested operations", evidence: intention.evidence };
+    else if (request.task === "capability-selection.choice-review") value = { meaning: "unique_option", optionId: "term-24", position: 2, label: "24 cuotas", rationale: "The current message selects the 24-installment term." };
     else if (request.task === "turn.interpret" || request.task === "turn.interpret.repair") value = {
-      intentions: [{ ...intention, ...(omitInput ? {} : { input: request.task === "turn.interpret.repair" && !invalidRepair ? { request: message } : null }) }, ...(compound ? [independent] : [])],
+      intentions: [{ ...intention, ...(omitInput ? {} : { input: invalidInput ? { request: 24 } : null }),
+        ...(request.task === "turn.interpret.repair" && !invalidRepair ? { input: { request: message } } : {}) }, ...(compound ? [independent] : [])],
       contradictions: [], answerToInteraction,
     };
     else if ((request.input as { proposedOption?: { id: string } }).proposedOption !== undefined) value = { decision: "selected", optionId: (request.input as { proposedOption: { id: string } }).proposedOption.id, rationale: "The current message explicitly selects the offered term." };
@@ -61,12 +68,15 @@ async function fixture({ missingAmount = false, compound = false, invalidRepair 
     } else throw new Error(`Unexpected model task: ${request.task}`);
     return Promise.resolve({ value: value as T, provider: "scripted", model: "offline", durationMs: 1 });
   } };
-  const inputSchema = { ...requestSchema, validate: async (value: unknown) => {
-    const result = await requestSchema.validate(value);
+  const quoteSchema = quoteInput === "defaulted" ? defaultRequestSchema : requestSchema;
+  const inputSchema = { ...quoteSchema, validate: async (value: unknown) => {
+    const result = await quoteSchema.validate(value);
     return !result.ok && emptyValidationIssues ? { ok: false as const, issues: [] } : result;
   } };
   const quote = defineCapability({ id: quoteId, version: 1, description: "Calculate the quote using a term selected from the active choice", input: inputSchema, output: resultSchema,
-    requires: [], provides: [], effect: "read", automation: { version: 1, createInput: ({ currentMessage }) => ({ request: currentMessage.content }) }, execute: (context, input): Promise<CapabilityResult<Record<string, unknown>>> => {
+    requires: [], provides: [], effect: "read",
+    ...(quoteInput === "automated" ? { automation: { version: 1 as const, createInput: ({ currentMessage }) => ({ request: currentMessage.content }) } } : {}),
+    execute: (context, input): Promise<CapabilityResult<Record<string, unknown>>> => {
       calls.push({ capability: quoteId, input, answer: context.turn.interactionAnswer?.value });
       if (missingAmount) return Promise.resolve({ status: "needs_input", interaction: {
         id: interactionId("missing-amount"), kind: "input", capabilityId: quoteId, requestedFacts: [], goal: "¿Qué importe querés financiar?",
@@ -110,6 +120,19 @@ describe("active choice operation input repair", () => {
     expect(setup.calls).toEqual([{ capability: "credit.quote", input: { request: setup.message }, answer: { term: 24 } }]);
     expect(setup.requests.map(request => request.task)).not.toContain("capability-selection.choice-review");
     expect(setup.requests.map(request => request.task)).not.toContain("turn.interpret.repair");
+  });
+
+  it.each([
+    { scenario: "clicked choice with schema defaults", clicked: true, quoteInput: "defaulted", invalidInput: false, repairs: 0 },
+    { scenario: "typed choice with the same schema defaults", clicked: false, quoteInput: "defaulted", invalidInput: false, repairs: 1 },
+    { scenario: "clicked choice with required input", clicked: true, quoteInput: "required", invalidInput: false, repairs: 1 },
+    { scenario: "clicked choice with invalid explicit input", clicked: true, quoteInput: "defaulted", invalidInput: true, repairs: 1 },
+  ])("invokes the read target after $repairs repairs for a $scenario", async ({ clicked, quoteInput, invalidInput, repairs }) => {
+    const setup = await fixture({ clicked, quoteInput, invalidInput, omitInput: !invalidInput });
+    const result = await setup.run();
+    expect(result.response.grounded).toBe(true);
+    expect(setup.requests.filter(({ task }) => task === "turn.interpret.repair")).toHaveLength(repairs);
+    expect(setup.calls).toEqual([{ capability: "credit.quote", input: { request: repairs ? setup.message : "active choice" }, answer: { term: 24 } }]);
   });
 
   it("delivers the selected quote instead of asking a redundant clarification for a null request wrapper", async () => {

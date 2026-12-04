@@ -4,6 +4,12 @@ All notable changes are documented here. The project follows Semantic Versioning
 
 ## Unreleased
 
+- Choose traditional or decision-model capability selection per kernel or per agent. Use Google Gemini Decisions, an OpenRouter or Perplexity Decisions endpoint, or a host adapter. Decision models can abstain and fall back to the existing selector.
+
+- Accept an omitted input wrapper for an explicitly clicked read capability when its own schema accepts an empty object. The validated option identifies the selected item.
+
+- Add the Live Observatory example with per-turn selector switching, selectable catalog options, image uploads and persistent conversation traces.
+
 - Validate reviewer rejections against literal input evidence, preserve independent operations during lifecycle repair, and allow negative or ambiguous omission checks without a fabricated violation. The optional gateway rejection observer receives decision codes and validated targets without raw model or conversation payloads.
 
 - Keep pending choices available for later selection. Publish a menu when it changes or the user explicitly requests it again, and use historical labels for clarifications.

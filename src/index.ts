@@ -10,6 +10,10 @@ export { VERSION } from "./version.js";
 export * from "./contracts/agent.js";
 export * from "./contracts/agenda.js";
 export * from "./contracts/capability.js";
+export * from "./contracts/capabilitySelection.js";
+export {
+  createDecisionsApiModel, createGeminiDecisionsModel, type DecisionsApiModelOptions, type GeminiDecisionsModelOptions,
+} from "./adapters/decisionsApiModel.js";
 export * from "./contracts/checkpoint.js";
 export * from "./contracts/durability.js";
 export * from "./contracts/effects.js";
